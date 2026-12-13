@@ -1,5 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { gsap } from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+
+gsap.registerPlugin(ScrollTrigger)
 
 const POSTERS = [
   { id: 'nightpulse', title: 'NightPulse', image: '/assets/1.png', side: 'left', z: -15 },
@@ -20,27 +24,36 @@ function makeMaterial(color, roughness = 0.82, metalness = 0.02) {
 }
 
 export default function HallwayScene() {
+  const sectionRef = useRef(null)
   const mountRef = useRef(null)
+  const actionsRef = useRef(null)
+  const [focusedId, setFocusedId] = useState(null)
 
   useEffect(() => {
     const mount = mountRef.current
-    if (!mount) return undefined
+    const section = sectionRef.current
+    if (!mount || !section) return undefined
 
     let renderer
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' })
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: false,
+        powerPreference: 'high-performance',
+      })
     } catch {
       mount.dataset.webgl = 'unavailable'
+      section.classList.add('is-static-fallback')
       return undefined
     }
 
     const scene = new THREE.Scene()
     scene.background = new THREE.Color(PALETTE.ash)
-    scene.fog = new THREE.Fog(PALETTE.ash, 32, 88)
+    scene.fog = new THREE.Fog(PALETTE.ash, 38, 100)
 
     const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 120)
     camera.position.set(0, 0, 0)
-    camera.lookAt(0, 0, -12)
+    const lookTarget = new THREE.Vector3(0, 0, -12)
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
     renderer.shadowMap.enabled = true
@@ -49,7 +62,8 @@ export default function HallwayScene() {
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.12
     renderer.domElement.className = 'hallway-canvas'
-    renderer.domElement.setAttribute('aria-hidden', 'true')
+    renderer.domElement.setAttribute('aria-label', 'Interactive three-dimensional hallway. Scroll to travel through the gallery, or select a project below.')
+    renderer.domElement.setAttribute('role', 'img')
     mount.appendChild(renderer.domElement)
 
     const hallwayWidth = 10
@@ -65,10 +79,9 @@ export default function HallwayScene() {
     const ceilingMaterial = makeMaterial(PALETTE.parchment, 0.94, 0)
     const floorMaterial = makeMaterial(0xc8b9b2, 0.42, 0.12)
     const trimMaterial = makeMaterial(PALETTE.maroon, 0.42, 0.18)
-    const frameMaterial = makeMaterial(PALETTE.maroon, 0.32, 0.16)
+    const ceilingTrimMaterial = makeMaterial(PALETTE.crimson, 0.5, 0.08)
 
-    const floorGeometry = new THREE.PlaneGeometry(hallwayWidth, hallwayLength)
-    const floor = new THREE.Mesh(floorGeometry, floorMaterial)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(hallwayWidth, hallwayLength), floorMaterial)
     floor.rotation.x = -Math.PI / 2
     floor.position.set(0, -hallwayHeight / 2, corridorCenterZ)
     floor.receiveShadow = true
@@ -90,16 +103,14 @@ export default function HallwayScene() {
     rightWall.position.set(hallwayWidth / 2, 0, corridorCenterZ)
     hallway.add(rightWall)
 
-    // Restrained maroon skirting and ceiling rails add depth without turning the corridor red.
     for (const x of [-hallwayWidth / 2 + 0.035, hallwayWidth / 2 - 0.035]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, hallwayLength), trimMaterial)
       rail.position.set(x, -hallwayHeight / 2 + 0.12, corridorCenterZ)
       hallway.add(rail)
     }
-    const ceilingRail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, hallwayLength), makeMaterial(PALETTE.crimson, 0.5, 0.08))
+    const ceilingRail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, hallwayLength), ceilingTrimMaterial)
     ceilingRail.position.set(0, hallwayHeight / 2 - 0.08, corridorCenterZ)
     hallway.add(ceilingRail)
-
     scene.add(hallway)
 
     const ambient = new THREE.HemisphereLight(0xfff8ed, 0xb6a69d, 1.65)
@@ -109,20 +120,34 @@ export default function HallwayScene() {
     scene.add(keyLight)
 
     const posterGroups = []
+    const posterMeshes = []
     const posterMaterials = []
+    const frameMaterials = []
+    const spotLights = []
     const posterGeometry = new THREE.PlaneGeometry(posterWidth, posterHeight)
-    const frameGeometry = new THREE.BoxGeometry(0.16, posterHeight + frameThickness * 2, posterWidth + frameThickness * 2)
+    const frameGeometry = new THREE.BoxGeometry(
+      0.16,
+      posterHeight + frameThickness * 2,
+      posterWidth + frameThickness * 2,
+    )
     const textureLoader = new THREE.TextureLoader()
+    let disposed = false
+    let focusedPoster = null
+    let focusTween = null
+    let activePoster = null
+    let lastPointer = new THREE.Vector2()
+    const raycaster = new THREE.Raycaster()
 
     POSTERS.forEach((poster, index) => {
       const isLeft = poster.side === 'left'
       const x = isLeft ? -hallwayWidth / 2 + 0.11 : hallwayWidth / 2 - 0.11
-      const rotationY = isLeft ? Math.PI / 2 : -Math.PI / 2
       const group = new THREE.Group()
       group.position.set(x, 0, poster.z)
-      group.rotation.y = rotationY
+      group.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2
       group.userData.projectId = poster.id
 
+      const frameMaterial = makeMaterial(PALETTE.maroon, 0.32, 0.16)
+      frameMaterials.push(frameMaterial)
       const frame = new THREE.Mesh(frameGeometry, frameMaterial)
       frame.castShadow = true
       frame.receiveShadow = true
@@ -137,10 +162,15 @@ export default function HallwayScene() {
       posterMaterials.push(imageMaterial)
       const imagePlane = new THREE.Mesh(posterGeometry, imageMaterial)
       imagePlane.position.z = 0.091
+      imagePlane.userData.projectId = poster.id
+      imagePlane.userData.posterIndex = index
       group.add(imagePlane)
+      posterMeshes.push(imagePlane)
 
-      const innerMat = makeMaterial(PALETTE.parchment, 0.8, 0)
-      const backing = new THREE.Mesh(new THREE.PlaneGeometry(posterWidth + 0.035, posterHeight + 0.035), innerMat)
+      const backing = new THREE.Mesh(
+        new THREE.PlaneGeometry(posterWidth + 0.035, posterHeight + 0.035),
+        makeMaterial(PALETTE.parchment, 0.8, 0),
+      )
       backing.position.z = 0.075
       group.add(backing)
 
@@ -148,12 +178,18 @@ export default function HallwayScene() {
       posterGroups.push(group)
 
       textureLoader.load(poster.image, texture => {
+        if (disposed) {
+          texture.dispose()
+          return
+        }
         texture.colorSpace = THREE.SRGBColorSpace
         texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
         imageMaterial.map = texture
         imageMaterial.needsUpdate = true
       }, undefined, () => {
-        imageMaterial.color.set(index === 0 ? PALETTE.crimson : index === 1 ? PALETTE.parchment : PALETTE.maroon)
+        if (!disposed) {
+          imageMaterial.color.set(index === 1 ? PALETTE.parchment : PALETTE.crimson)
+        }
       })
 
       const spot = new THREE.SpotLight(0xfff5e8, 34, 15, Math.PI / 5.5, 0.58, 1.4)
@@ -163,7 +199,102 @@ export default function HallwayScene() {
       spot.shadow.mapSize.set(512, 512)
       spot.shadow.bias = -0.00015
       scene.add(spot, spot.target)
+      spotLights.push(spot)
     })
+
+    const updatePointer = event => {
+      const bounds = renderer.domElement.getBoundingClientRect()
+      if (!bounds.width || !bounds.height) return
+      lastPointer.set(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+      )
+    }
+
+    const setHover = nextMesh => {
+      const nextGroup = nextMesh
+        ? posterGroups.find(group => group.userData.projectId === nextMesh.userData.projectId)
+        : null
+      if (activePoster === nextGroup) return
+      if (activePoster) {
+        activePoster.scale.setScalar(1)
+        const oldIndex = POSTERS.findIndex(poster => poster.id === activePoster.userData.projectId)
+        if (oldIndex >= 0) frameMaterials[oldIndex].emissiveIntensity = 0
+      }
+      activePoster = nextGroup
+      if (activePoster) {
+        activePoster.scale.setScalar(1.025)
+        const nextIndex = POSTERS.findIndex(poster => poster.id === activePoster.userData.projectId)
+        if (nextIndex >= 0) {
+          frameMaterials[nextIndex].emissive.setHex(PALETTE.ember)
+          frameMaterials[nextIndex].emissiveIntensity = 0.22
+        }
+      }
+      renderer.domElement.style.cursor = activePoster ? 'pointer' : 'default'
+    }
+
+    const focusPoster = id => {
+      const index = POSTERS.findIndex(poster => poster.id === id)
+      if (index < 0) return
+      const poster = POSTERS[index]
+      const group = posterGroups[index]
+      focusedPoster = id
+      setFocusedId(id)
+      if (focusTween) focusTween.kill()
+      gsap.killTweensOf(camera.position)
+      gsap.killTweensOf(lookTarget)
+      const insideX = poster.side === 'left' ? -2.05 : 2.05
+      focusTween = gsap.to(camera.position, {
+        x: insideX,
+        y: 0.12,
+        z: poster.z + 3.2,
+        duration: 1.05,
+        ease: 'power3.inOut',
+      })
+      gsap.to(lookTarget, {
+        x: group.position.x,
+        y: 0,
+        z: poster.z,
+        duration: 1.05,
+        ease: 'power3.inOut',
+      })
+    }
+
+    const resetFocus = () => {
+      if (!focusedPoster) return
+      focusedPoster = null
+      setFocusedId(null)
+      if (focusTween) focusTween.kill()
+      gsap.killTweensOf(camera.position)
+      gsap.killTweensOf(lookTarget)
+      camera.position.set(0, 0, -scrollPath.progress * 65)
+      lookTarget.set(0, 0, camera.position.z - 12)
+    }
+
+    actionsRef.current = { focusPoster, resetFocus }
+
+    const onPointerMove = event => {
+      updatePointer(event)
+      raycaster.setFromCamera(lastPointer, camera)
+      const hit = raycaster.intersectObjects(posterMeshes, false)[0]
+      setHover(hit?.object ?? null)
+    }
+    const onPointerLeave = () => setHover(null)
+    const onClick = event => {
+      updatePointer(event)
+      raycaster.setFromCamera(lastPointer, camera)
+      const hit = raycaster.intersectObjects(posterMeshes, false)[0]
+      if (hit?.object?.userData.projectId) {
+        focusPoster(hit.object.userData.projectId)
+      }
+    }
+    const onKeyDown = event => {
+      if (event.key === 'Escape') resetFocus()
+    }
+    renderer.domElement.addEventListener('pointermove', onPointerMove)
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave)
+    renderer.domElement.addEventListener('click', onClick)
+    window.addEventListener('keydown', onKeyDown)
 
     const resize = () => {
       const width = Math.max(1, mount.clientWidth)
@@ -176,16 +307,54 @@ export default function HallwayScene() {
     resizeObserver.observe(mount)
     resize()
 
+    const scrollPath = { progress: 0 }
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const scrollTween = gsap.to(scrollPath, {
+      progress: 1,
+      ease: 'none',
+      scrollTrigger: {
+        trigger: section,
+        start: 'top top',
+        end: 'bottom bottom',
+        scrub: prefersReducedMotion ? true : 0.85,
+        invalidateOnRefresh: true,
+      },
+      onUpdate: () => {
+        if (focusedPoster) {
+          focusedPoster = null
+          setFocusedId(null)
+          if (focusTween) focusTween.kill()
+          gsap.killTweensOf(camera.position)
+          gsap.killTweensOf(lookTarget)
+        }
+        camera.position.z = -scrollPath.progress * 65
+        lookTarget.set(0, 0, camera.position.z - 12)
+      },
+    })
+
     let animationFrame = 0
     const render = () => {
       animationFrame = window.requestAnimationFrame(render)
+      camera.lookAt(lookTarget)
       renderer.render(scene, camera)
     }
     render()
 
     return () => {
+      disposed = true
+      if (focusTween) focusTween.kill()
+      scrollTween.scrollTrigger?.kill()
+      scrollTween.kill()
+      gsap.killTweensOf(camera.position)
+      gsap.killTweensOf(lookTarget)
+      if (actionsRef.current) actionsRef.current = null
       window.cancelAnimationFrame(animationFrame)
+      window.removeEventListener('keydown', onKeyDown)
+      renderer.domElement.removeEventListener('pointermove', onPointerMove)
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave)
+      renderer.domElement.removeEventListener('click', onClick)
       resizeObserver.disconnect()
+
       posterMaterials.forEach(material => {
         material.map?.dispose()
         material.dispose()
@@ -205,33 +374,54 @@ export default function HallwayScene() {
           object.material.dispose()
         }
       })
+      frameMaterials.forEach(material => material.dispose())
+      spotLights.forEach(light => light.shadow.map?.dispose())
       scene.traverse(object => {
-        if (object.isLight) {
-          object.shadow?.map?.dispose()
-        }
+        if (object.isLight) object.shadow?.map?.dispose()
       })
-      floorGeometry.dispose()
-      wallGeometry.dispose()
-      frameGeometry.dispose()
       posterGeometry.dispose()
+      frameGeometry.dispose()
+      wallGeometry.dispose()
       renderer.dispose()
       renderer.domElement.remove()
     }
   }, [])
 
   return (
-    <section className="hallway-preview" aria-label="Three-dimensional portfolio gallery preview">
-      <div className="hallway-preview__heading">
-        <span className="hallway-preview__eyebrow">THE EXHIBITION · 01—03</span>
-        <p>Selected work, presented in space.</p>
-      </div>
-      <div className="hallway-scene" ref={mountRef} data-webgl="ready">
-        <div className="hallway-scene__fallback">
-          <span>Three-dimensional preview requires WebGL.</span>
-          <span>The project gallery below remains available.</span>
+    <section className="hallway-preview" ref={sectionRef} aria-label="Interactive three-dimensional portfolio gallery">
+      <div className="hallway-preview__stage">
+        <div className="hallway-preview__heading">
+          <span className="hallway-preview__eyebrow">THE EXHIBITION · 01—03</span>
+          <p>Scroll to move through the gallery. Select a framed work to take a closer look.</p>
+        </div>
+        <div className="hallway-scene" ref={mountRef} data-webgl="ready">
+          <div className="hallway-scene__fallback">
+            <span>Three-dimensional preview requires WebGL.</span>
+            <span>The project gallery below remains available.</span>
+          </div>
+        </div>
+        <div className="hallway-preview__controls" aria-label="Gallery project navigation">
+          <div className="hallway-preview__caption">
+            {POSTERS.map((poster, index) => (
+              <button
+                className="hallway-project-button"
+                type="button"
+                key={poster.id}
+                aria-pressed={focusedId === poster.id}
+                onClick={() => actionsRef.current?.focusPoster(poster.id)}
+              >
+                <span>0{index + 1}</span> {poster.title}
+              </button>
+            ))}
+          </div>
+          {focusedId && (
+            <button className="hallway-reset-button" type="button" onClick={() => actionsRef.current?.resetFocus()}>
+              Return to hallway <span aria-hidden="true">↗</span>
+            </button>
+          )}
+          <span className="hallway-preview__hint" aria-hidden="true">SCROLL TO EXPLORE ↓</span>
         </div>
       </div>
-      <div className="hallway-preview__caption">NIGHTPULSE <span>·</span> EMBER &amp; ASH <span>·</span> FERRO COFFEE</div>
     </section>
   )
 }
