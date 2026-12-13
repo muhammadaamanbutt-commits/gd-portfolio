@@ -1,0 +1,73 @@
+/* Runtime/layout corrections for the progressive hallway experience. */
+html[data-view="3d"] main {
+  padding-block-start: 0;
+}
+
+html[data-view="3d"] #hallway-track {
+  height: 300vh;
+  min-height: 0;
+  margin: 0;
+}
+
+html[data-view="3d"] .site-footer {
+  margin-block-start: 0;
+  background:
+    radial-gradient(ellipse at 78% 0%, rgba(200, 30, 44, .16), transparent 58%),
+    var(--void);
+}
+
+html[data-view="3d"] #canvas-container {
+  background: #12060a;
+}
+
+html[data-view="3d"] #hallway-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+html[data-view="3d"] .site-header {
+  position: relative;
+  background: rgba(18, 6, 10, .96);
+}
+
+html[data-view="3d"] .hero {
+  position: relative;
+  z-index: 2;
+  background: transparent;
+}
+
+html[data-view="3d"] .hero-bg {
+  background: transparent;
+}
+
+html[data-view="3d"] .hero-bg .tint,
+html[data-view="3d"] .hero-bg .halo {
+  display: none;
+}
+
+html[data-view="3d"] .hero-bg .vignette {
+  background: linear-gradient(to top, rgba(18, 6, 10, .96), transparent 55%);
+}
+
+html[data-view="3d"] .site-footer {
+  position: relative;
+  z-index: 3;
+}
+
+html[data-view="3d"] #project-modal {
+  background: rgba(18, 6, 10, .96);
+}
+
+html[data-view="3d"] #toggle-view-btn[aria-pressed="true"] {
+  background: var(--maroon);
+  border-color: var(--ember);
+  color: var(--parchment);
+}
+
+@media (max-width: 53.999rem), (prefers-reduced-motion: reduce) {
+  html[data-view="3d"] #canvas-container,
+  html[data-view="3d"] #hallway-track,
+  html[data-view="3d"] #hud {
+    display: none;
+  }
+}

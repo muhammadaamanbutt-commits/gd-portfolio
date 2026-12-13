@@ -1,0 +1,85 @@
+// Single source of truth for all project data
+const base = import.meta.env.BASE_URL;
+
+export const PROJECTS = [
+  {
+    id: 'nightpulse',
+    num: '01 / 03',
+    title: 'NightPulse',
+    category: 'Event Branding',
+    tags: ['Identity Design', 'Digital Design', 'Lunar / Grid'],
+    desc: 'A full identity system for an underground electronic festival — poster series, wayfinding, and wristband graphics built around a single recurring sun motif.',
+    year: 2024,
+    caption: 'NightPulse — festival identity, 2024',
+    role: 'Lead Designer',
+    deliverables: ['Brand Identity', 'Poster Series', 'Wayfinding System', 'Wristband Graphics'],
+    variantLabels: { base: 'Lunar', alt: 'Lunar' },
+    tex: {
+      base: `${base}assets/tex/nightpulse-1024.webp`,
+      baseHi: `${base}assets/tex/nightpulse-2048.webp`,
+      alt: `${base}assets/tex/nightpulse-alt-1024.webp`,
+      altHi: `${base}assets/tex/nightpulse-alt-2048.webp`,
+    },
+    images2d: {
+      // 1.png is byte-for-byte identical to the portrait image. Use the
+      // actual NightPulse artwork instead of displaying the portrait as a poster.
+      base: `${base}assets/1.1.png`,
+      alt: `${base}assets/1.1.png`,
+    },
+    alt: 'NightPulse festival poster artwork',
+    wallSide: 'left',
+    z: -15,
+  },
+  {
+    id: 'ember-ash',
+    num: '02 / 03',
+    title: 'Ember & Ash',
+    category: 'Editorial Design',
+    tags: ['Print Journal', 'Cover System', 'Cold / Glow'],
+    desc: 'Cover system and grid for a quarterly print journal on craft and material culture — one typographic idea, six issues, zero repeats.',
+    year: 2025,
+    caption: 'Ember & Ash — issue no. 06, 2025',
+    role: 'Art Director',
+    deliverables: ['Cover Design', 'Grid System', 'Typography', 'Print Production'],
+    variantLabels: { base: 'Glow', alt: 'Cold' },
+    tex: {
+      base: `${base}assets/tex/ember-ash-1024.webp`,
+      baseHi: `${base}assets/tex/ember-ash-2048.webp`,
+      alt: `${base}assets/tex/ember-ash-alt-1024.webp`,
+      altHi: `${base}assets/tex/ember-ash-alt-2048.webp`,
+    },
+    images2d: {
+      base: `${base}assets/2.png`,
+      alt: `${base}assets/2.1.png`,
+    },
+    alt: 'Ember and Ash magazine cover',
+    wallSide: 'right',
+    z: -35,
+  },
+  {
+    id: 'ferro-coffee',
+    num: '03 / 03',
+    title: 'Ferro Coffee',
+    category: 'Packaging Design',
+    tags: ['Packaging & Wordmark', 'Dark / Light'],
+    desc: 'Packaging and wordmark for a small-batch roaster — a single bold die-cut label built to survive a shelf full of louder neighbors.',
+    year: 2025,
+    caption: 'Ferro Coffee — packaging system, 2025',
+    role: 'Brand Designer',
+    deliverables: ['Packaging Design', 'Wordmark', 'Label System', 'Brand Guidelines'],
+    variantLabels: { base: 'Light', alt: 'Dark' },
+    tex: {
+      base: `${base}assets/tex/ferro-coffee-1024.webp`,
+      baseHi: `${base}assets/tex/ferro-coffee-2048.webp`,
+      alt: `${base}assets/tex/ferro-coffee-alt-1024.webp`,
+      altHi: `${base}assets/tex/ferro-coffee-alt-2048.webp`,
+    },
+    images2d: {
+      base: `${base}assets/3.png`,
+      alt: `${base}assets/3.1.png`,
+    },
+    alt: 'Ferro Coffee packaging',
+    wallSide: 'left',
+    z: -55,
+  },
+];
