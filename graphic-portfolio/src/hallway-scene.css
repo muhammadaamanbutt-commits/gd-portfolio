@@ -156,3 +156,71 @@
 .hallway-preview.is-static-fallback .hallway-preview__controls {
   display: none;
 }
+
+/* Lightweight 2D exhibition used on touch, narrow, and reduced-motion devices. */
+.hallway-2d {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 2rem;
+  padding: clamp(2.5rem, 6vw, 5rem) var(--gutter, 4vw);
+  color: #12060a;
+  background: #efe6de;
+  border-block: 1px solid rgba(92, 14, 22, .16);
+}
+.hallway-2d__intro { max-width: 38rem; }
+.hallway-2d__eyebrow {
+  color: #5c0e16;
+  font-size: .7rem;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+.hallway-2d__intro p {
+  margin-block-start: .75rem;
+  color: #5b4943;
+  font-size: clamp(1rem, 1.6vw, 1.2rem);
+  line-height: 1.55;
+}
+.hallway-2d__projects {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+}
+.hallway-2d__projects button {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 2.8rem;
+  padding: .6rem .85rem;
+  border: 1px solid rgba(92, 14, 22, .3);
+  border-radius: 999px;
+  background: #f3e2b8;
+  color: #351016;
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color .2s ease, background .2s ease, border-color .2s ease;
+}
+.hallway-2d__projects button span:first-child { color: #c81e2c; font-variant-numeric: tabular-nums; }
+.hallway-2d__projects button:hover,
+.hallway-2d__projects button:focus-visible {
+  border-color: #5c0e16;
+  background: #5c0e16;
+  color: #f3e2b8;
+}
+.hallway-2d__projects button:focus-visible { outline: 2px solid #ff6a3d; outline-offset: 3px; }
+.hallway-2d--loading { min-height: 14rem; align-items: center; }
+@media (max-width: 53.999rem) {
+  .hallway-2d { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .hallway-2d__projects { justify-content: flex-start; }
+}
+@media (max-width: 23rem) {
+  .hallway-2d__projects { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .hallway-2d__projects button { justify-content: space-between; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hallway-2d__projects button { transition: none; }
+}

@@ -55,9 +55,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     camera.position.set(0, 0, 0)
     const lookTarget = new THREE.Vector3(0, 0, -12)
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
-    renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    renderer.shadowMap.enabled = false
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.12
@@ -183,7 +182,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
           return
         }
         texture.colorSpace = THREE.SRGBColorSpace
-        texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
+        texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
         imageMaterial.map = texture
         imageMaterial.needsUpdate = true
       }, undefined, () => {
@@ -195,9 +194,6 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       const spot = new THREE.SpotLight(0xfff5e8, 34, 15, Math.PI / 5.5, 0.58, 1.4)
       spot.position.set(isLeft ? -1.8 : 1.8, 2.72, poster.z + 1.9)
       spot.target = group
-      spot.castShadow = index === 0
-      spot.shadow.mapSize.set(512, 512)
-      spot.shadow.bias = -0.00015
       scene.add(spot, spot.target)
       spotLights.push(spot)
     })
@@ -336,12 +332,38 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     })
 
     let animationFrame = 0
+    let framePending = false
+    let isInView = false
     const render = () => {
-      animationFrame = window.requestAnimationFrame(render)
+      framePending = false
+      if (!isInView || document.hidden) return
       camera.lookAt(lookTarget)
       renderer.render(scene, camera)
+      framePending = true
+      animationFrame = window.requestAnimationFrame(render)
     }
-    render()
+    const wakeRender = () => {
+      if (isInView && !document.hidden && !framePending) {
+        framePending = true
+        animationFrame = window.requestAnimationFrame(render)
+      }
+    }
+    const visibilityObserver = new IntersectionObserver(entries => {
+      isInView = entries[0]?.isIntersecting ?? false
+      if (isInView) wakeRender()
+      else {
+        window.cancelAnimationFrame(animationFrame)
+        framePending = false
+      }
+    }, { threshold: 0 })
+    visibilityObserver.observe(section)
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        window.cancelAnimationFrame(animationFrame)
+        framePending = false
+      } else wakeRender()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
       disposed = true
@@ -353,6 +375,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       if (actionsRef.current) actionsRef.current = null
       onSceneReady?.(null)
       window.cancelAnimationFrame(animationFrame)
+      visibilityObserver.disconnect()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('keydown', onKeyDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave)

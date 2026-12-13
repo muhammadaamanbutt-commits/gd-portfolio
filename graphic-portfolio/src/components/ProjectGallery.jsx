@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import projects from '../data/projects.js'
 import ProjectCard from './ProjectCard.jsx'
 import ProjectDetailDrawer from './ProjectDetailDrawer.jsx'
-import HallwayScene from './HallwayScene.jsx'
+import HallwayExperience from './HallwayExperience.jsx'
 import '../hallway-scene.css'
 import '../project-drawer.css'
 
@@ -32,7 +32,7 @@ export default function ProjectGallery() {
   return (
     <section className="gallery" id="work" aria-labelledby="work-title" tabIndex="-1">
       <h2 id="work-title" className="visually-hidden">Selected work</h2>
-      <HallwayScene onProjectSelect={openProject} onSceneReady={setSceneNavigation} />
+      <HallwayExperience onProjectSelect={openProject} onSceneReady={setSceneNavigation} />
       {projects.map(project => (
         <div className="project-card-entry" key={project.id}>
           <ProjectCard project={project} />
