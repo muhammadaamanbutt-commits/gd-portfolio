@@ -7,26 +7,23 @@ import '../hallway-scene.css'
 import '../project-drawer.css'
 
 export default function ProjectGallery() {
-  const [activeProject, setActiveProject] = useState(null)
+  const [activeSelection, setActiveSelection] = useState(null)
   const sceneNavigationRef = useRef(null)
+  const selectionSequenceRef = useRef(0)
   const setSceneNavigation = useCallback(actions => { sceneNavigationRef.current = actions }, [])
 
-  const openProject = useCallback(projectId => {
+  const openProject = useCallback((projectId, originRect = null) => {
     const project = projects.find(item => item.id === projectId)
-    if (project) {
-      setActiveProject(project)
-      sceneNavigationRef.current?.focusProject(projectId)
-    }
+    if (project) setActiveSelection({ project, originRect, key: ++selectionSequenceRef.current })
   }, [])
 
   const closeProject = useCallback(() => {
-    setActiveProject(null)
+    setActiveSelection(null)
     sceneNavigationRef.current?.resetFocus()
   }, [])
 
   const navigateProject = useCallback(project => {
-    setActiveProject(project)
-    sceneNavigationRef.current?.focusProject(project.id)
+    setActiveSelection({ project, originRect: null, key: ++selectionSequenceRef.current })
   }, [])
 
   return (
@@ -43,7 +40,14 @@ export default function ProjectGallery() {
           </div>
         </div>
       ))}
-      <ProjectDetailDrawer project={activeProject} projects={projects} onClose={closeProject} onNavigate={navigateProject} />
+      <ProjectDetailDrawer
+        key={activeSelection?.key ?? 'closed'}
+        project={activeSelection?.project ?? null}
+        originRect={activeSelection?.originRect ?? null}
+        projects={projects}
+        onClose={closeProject}
+        onNavigate={navigateProject}
+      />
     </section>
   )
 }

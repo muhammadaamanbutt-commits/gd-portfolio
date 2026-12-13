@@ -70,15 +70,12 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const hallwayLength = 80
     const posterWidth = 3.2
     const posterHeight = 4.5
-    const frameThickness = 0.15
     const corridorCenterZ = -hallwayLength / 2 + 5
 
     const hallway = new THREE.Group()
     const wallMaterial = makeMaterial(PALETTE.ash, 0.92, 0)
     const ceilingMaterial = makeMaterial(PALETTE.parchment, 0.94, 0)
     const floorMaterial = makeMaterial(0xc8b9b2, 0.42, 0.12)
-    const trimMaterial = makeMaterial(PALETTE.maroon, 0.42, 0.18)
-    const ceilingTrimMaterial = makeMaterial(PALETTE.crimson, 0.5, 0.08)
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(hallwayWidth, hallwayLength), floorMaterial)
     floor.rotation.x = -Math.PI / 2
@@ -102,14 +99,6 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     rightWall.position.set(hallwayWidth / 2, 0, corridorCenterZ)
     hallway.add(rightWall)
 
-    for (const x of [-hallwayWidth / 2 + 0.035, hallwayWidth / 2 - 0.035]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, hallwayLength), trimMaterial)
-      rail.position.set(x, -hallwayHeight / 2 + 0.12, corridorCenterZ)
-      hallway.add(rail)
-    }
-    const ceilingRail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, hallwayLength), ceilingTrimMaterial)
-    ceilingRail.position.set(0, hallwayHeight / 2 - 0.08, corridorCenterZ)
-    hallway.add(ceilingRail)
     scene.add(hallway)
 
     const ambient = new THREE.HemisphereLight(0xfff8ed, 0xb6a69d, 1.65)
@@ -125,9 +114,9 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const spotLights = []
     const posterGeometry = new THREE.PlaneGeometry(posterWidth, posterHeight)
     const frameGeometry = new THREE.BoxGeometry(
-      0.16,
-      posterHeight + frameThickness * 2,
-      posterWidth + frameThickness * 2,
+      0.065,
+      posterHeight + 0.14,
+      posterWidth + 0.14,
     )
     const textureLoader = new THREE.TextureLoader()
     let disposed = false
@@ -145,11 +134,9 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       group.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2
       group.userData.projectId = poster.id
 
-      const frameMaterial = makeMaterial(PALETTE.maroon, 0.32, 0.16)
+      const frameMaterial = makeMaterial(PALETTE.parchment, 0.38, 0.08)
       frameMaterials.push(frameMaterial)
       const frame = new THREE.Mesh(frameGeometry, frameMaterial)
-      frame.castShadow = true
-      frame.receiveShadow = true
       group.add(frame)
 
       const imageMaterial = new THREE.MeshStandardMaterial({
@@ -165,6 +152,31 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       imagePlane.userData.posterIndex = index
       group.add(imagePlane)
       posterMeshes.push(imagePlane)
+
+      const labelCanvas = document.createElement('canvas')
+      labelCanvas.width = 1024
+      labelCanvas.height = 150
+      const labelContext = labelCanvas.getContext('2d')
+      labelContext.fillStyle = '#f3e2b8'
+      labelContext.fillRect(0, 0, labelCanvas.width, labelCanvas.height)
+      labelContext.fillStyle = '#5c0e16'
+      labelContext.font = '700 48px Arial, sans-serif'
+      labelContext.textBaseline = 'middle'
+      labelContext.fillText(`0${index + 1}  /  ${poster.title.toUpperCase()}`, 42, 75)
+      labelContext.textAlign = 'right'
+      labelContext.fillStyle = '#9b5c38'
+      labelContext.font = '700 30px Arial, sans-serif'
+      labelContext.fillText('VIEW PROJECT  ↗', 982, 75)
+      const labelTexture = new THREE.CanvasTexture(labelCanvas)
+      labelTexture.colorSpace = THREE.SRGBColorSpace
+      const labelMaterial = new THREE.MeshBasicMaterial({ map: labelTexture, transparent: true, side: THREE.DoubleSide })
+      posterMaterials.push(labelMaterial)
+      const labelPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 0.38), labelMaterial)
+      labelPlane.position.set(0, -2.55, 0.105)
+      labelPlane.userData.projectId = poster.id
+      labelPlane.userData.posterIndex = index
+      group.add(labelPlane)
+      posterMeshes.push(labelPlane)
 
       const backing = new THREE.Mesh(
         new THREE.PlaneGeometry(posterWidth + 0.035, posterHeight + 0.035),
@@ -191,7 +203,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
         }
       })
 
-      const spot = new THREE.SpotLight(0xfff5e8, 34, 15, Math.PI / 5.5, 0.58, 1.4)
+      const spot = new THREE.SpotLight(0xfff5e8, 42, 15, Math.PI / 5.5, 0.58, 1.4)
       spot.position.set(isLeft ? -1.8 : 1.8, 2.72, poster.z + 1.9)
       spot.target = group
       scene.add(spot, spot.target)
@@ -277,13 +289,42 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       setHover(hit?.object ?? null)
     }
     const onPointerLeave = () => setHover(null)
+    const getPosterScreenRect = projectId => {
+      const posterIndex = POSTERS.findIndex(item => item.id === projectId)
+      const posterMesh = posterMeshes.find(mesh => mesh.userData.projectId === projectId && mesh.geometry.type === 'PlaneGeometry' && mesh.geometry.parameters.width === posterWidth)
+      if (posterIndex < 0 || !posterMesh) return null
+      posterMesh.updateWorldMatrix(true, false)
+      camera.updateMatrixWorld()
+      const halfW = posterWidth / 2
+      const halfH = posterHeight / 2
+      const corners = [
+        new THREE.Vector3(-halfW, -halfH, 0),
+        new THREE.Vector3(halfW, -halfH, 0),
+        new THREE.Vector3(halfW, halfH, 0),
+        new THREE.Vector3(-halfW, halfH, 0),
+      ]
+      const bounds = renderer.domElement.getBoundingClientRect()
+      const points = corners.map(point => {
+        point.applyMatrix4(posterMesh.matrixWorld).project(camera)
+        return {
+          x: bounds.left + (point.x + 1) * 0.5 * bounds.width,
+          y: bounds.top + (1 - point.y) * 0.5 * bounds.height,
+        }
+      })
+      const left = Math.min(...points.map(point => point.x))
+      const top = Math.min(...points.map(point => point.y))
+      const right = Math.max(...points.map(point => point.x))
+      const bottom = Math.max(...points.map(point => point.y))
+      return { left, top, width: right - left, height: bottom - top }
+    }
+
     const onClick = event => {
       updatePointer(event)
       raycaster.setFromCamera(lastPointer, camera)
       const hit = raycaster.intersectObjects(posterMeshes, false)[0]
       if (hit?.object?.userData.projectId) {
         const projectId = hit.object.userData.projectId
-        if (onProjectSelect) onProjectSelect(projectId)
+        if (onProjectSelect) onProjectSelect(projectId, getPosterScreenRect(projectId))
         else focusPoster(projectId)
       }
     }
@@ -308,9 +349,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     const scrollPath = { progress: 0 }
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const scrollTween = gsap.to(scrollPath, {
-      progress: 1,
-      ease: 'none',
+    const scrollTween = gsap.timeline({
       scrollTrigger: {
         trigger: section,
         start: 'top top',
@@ -330,6 +369,9 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
         lookTarget.set(0, 0, camera.position.z - 12)
       },
     })
+    // Hold the initial composition briefly so the sticky hallway can settle into view.
+    scrollTween.to(scrollPath, { progress: 0, duration: 0.14, ease: 'none' })
+      .to(scrollPath, { progress: 1, duration: 1, ease: 'none' })
 
     let animationFrame = 0
     let framePending = false
