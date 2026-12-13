@@ -1,0 +1,6 @@
+const projects = [
+  { id: 'nightpulse', number: '01 / 03', ghost: '01', title: 'NightPulse', category: 'Event Branding', description: 'A full identity system for an underground electronic festival — poster series, wayfinding, and wristband graphics built around a single recurring sun motif.', image: '/assets/1.png', alternateImage: '/assets/1.1.png', caption: 'NightPulse — festival identity, 2024', alternateLabel: 'Lunar', primaryLabel: 'Grid', theme: 'p1' },
+  { id: 'ember-ash', number: '02 / 03', ghost: '02', title: 'Ember & Ash', category: 'Editorial Design', description: 'Cover system and grid for a quarterly print journal on craft and material culture — one typographic idea, six issues, zero repeats.', image: '/assets/2.png', alternateImage: '/assets/2.1.png', caption: 'Ember & Ash — issue no. 06, 2025', alternateLabel: 'Cold', primaryLabel: 'Glow', theme: 'p2', reverse: true },
+  { id: 'ferro-coffee', number: '03 / 03', ghost: '03', title: 'Ferro Coffee', category: 'Packaging Design', description: 'Packaging and wordmark for a small-batch roaster — a single bold die-cut label built to survive a shelf full of louder neighbors.', image: '/assets/3.png', alternateImage: '/assets/3.1.png', caption: 'Ferro Coffee — packaging system, 2025', alternateLabel: 'Dark', primaryLabel: 'Light', theme: 'p3' },
+]
+export default projects
