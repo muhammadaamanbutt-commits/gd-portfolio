@@ -23,7 +23,7 @@ function makeMaterial(color, roughness = 0.82, metalness = 0.02) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness })
 }
 
-export default function HallwayScene() {
+export default function HallwayScene({ onProjectSelect, onSceneReady }) {
   const sectionRef = useRef(null)
   const mountRef = useRef(null)
   const actionsRef = useRef(null)
@@ -272,6 +272,7 @@ export default function HallwayScene() {
     }
 
     actionsRef.current = { focusPoster, resetFocus }
+    onSceneReady?.({ focusProject: focusPoster, resetFocus })
 
     const onPointerMove = event => {
       updatePointer(event)
@@ -285,7 +286,9 @@ export default function HallwayScene() {
       raycaster.setFromCamera(lastPointer, camera)
       const hit = raycaster.intersectObjects(posterMeshes, false)[0]
       if (hit?.object?.userData.projectId) {
-        focusPoster(hit.object.userData.projectId)
+        const projectId = hit.object.userData.projectId
+        if (onProjectSelect) onProjectSelect(projectId)
+        else focusPoster(projectId)
       }
     }
     const onKeyDown = event => {
@@ -348,6 +351,7 @@ export default function HallwayScene() {
       gsap.killTweensOf(camera.position)
       gsap.killTweensOf(lookTarget)
       if (actionsRef.current) actionsRef.current = null
+      onSceneReady?.(null)
       window.cancelAnimationFrame(animationFrame)
       window.removeEventListener('keydown', onKeyDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
@@ -385,7 +389,7 @@ export default function HallwayScene() {
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [])
+  }, [onProjectSelect, onSceneReady])
 
   return (
     <section className="hallway-preview" ref={sectionRef} aria-label="Interactive three-dimensional portfolio gallery">
@@ -408,7 +412,10 @@ export default function HallwayScene() {
                 type="button"
                 key={poster.id}
                 aria-pressed={focusedId === poster.id}
-                onClick={() => actionsRef.current?.focusPoster(poster.id)}
+                onClick={() => {
+                  if (onProjectSelect) onProjectSelect(poster.id)
+                  else actionsRef.current?.focusPoster(poster.id)
+                }}
               >
                 <span>0{index + 1}</span> {poster.title}
               </button>

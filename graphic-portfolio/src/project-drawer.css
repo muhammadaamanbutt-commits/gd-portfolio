@@ -10,7 +10,7 @@
 .project-drawer {
   display: flex;
   flex-direction: column;
-  width: min( min(100%, 34rem), 92vw);
+  width: min(34rem, 92vw);
   height: 100%;
   overflow: hidden;
   color: var(--parchment, #f3e2b8);
@@ -176,4 +176,17 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .project-drawer { animation: none; }
+}
+.project-card-entry__action {
+  display: flex;
+  justify-content: flex-end;
+  width: min(100% - 2rem, 72rem);
+  margin: -1.25rem auto 2rem;
+}
+.project-card-entry__action .project-card__details {
+  color: var(--void, #12060a);
+  border-block-end-color: rgba(18, 6, 10, .45);
+}
+.project-card-entry__action .project-card__details span {
+  color: var(--crimson, #c81e2c);
 }
