@@ -431,7 +431,7 @@ main {
   flex: 0 0 clamp(2.5rem, 10vw, 4rem);
   aspect-ratio: 1;
   border-radius: .5rem;
-  background-image: url("/assets/logo.png");
+  background-image: url("/assets/portrait.png");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
