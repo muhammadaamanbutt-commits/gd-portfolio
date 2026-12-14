@@ -33,12 +33,13 @@ export default function HallwayExperience({ onProjectSelect, onSceneReady }) {
         </div>
         <nav className="hallway-2d__projects" aria-label="Choose a project">
           {PROJECTS.map(project => (
-            <button type="button" key={project.id} onClick={() => onProjectSelect(project.id)}>
+            <button type="button" key={project.id} aria-label={`Open ${project.title} project details`} onClick={() => onProjectSelect(project.id)}>
               <span>{project.number}</span>
               {project.title}
               <span aria-hidden="true">↗</span>
             </button>
           ))}
+          <a className="hallway-2d__contact" href="mailto:muhammadaamanbutt@gmail.com" aria-label="Contact the designer by email">GET IN TOUCH <span aria-hidden="true">↗</span></a>
         </nav>
       </section>
     )

@@ -28,6 +28,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
   const mountRef = useRef(null)
   const actionsRef = useRef(null)
   const [focusedId, setFocusedId] = useState(null)
+  const progressRef = useRef(null)
 
   useEffect(() => {
     const mount = mountRef.current
@@ -150,6 +151,55 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       })
     })
 
+    // Fine vertical shadow joints break up the long plaster runs between bays.
+    const wallJointGeometry = new THREE.BoxGeometry(0.025, 3.95, 0.035)
+    const wallJointMaterial = makeMaterial(0xb8aea3, 0.96, 0)
+    ;[-1, 1].forEach(side => {
+      ;[-10, -30, -50, -70].forEach(z => {
+        const joint = new THREE.Mesh(wallJointGeometry, wallJointMaterial)
+        joint.position.set(side * (hallwayWidth / 2 - 0.018), 0, z)
+        hallway.add(joint)
+      })
+    })
+
+    // A soft radial wash gives the destination wall a gentle sense of depth.
+    const glowCanvas = document.createElement('canvas')
+    glowCanvas.width = 512
+    glowCanvas.height = 512
+    const glowContext = glowCanvas.getContext('2d')
+    const radialGlow = glowContext.createRadialGradient(256, 256, 24, 256, 256, 250)
+    radialGlow.addColorStop(0, 'rgba(255, 224, 197, 0.72)')
+    radialGlow.addColorStop(0.55, 'rgba(255, 224, 197, 0.22)')
+    radialGlow.addColorStop(1, 'rgba(255, 224, 197, 0)')
+    glowContext.fillStyle = radialGlow
+    glowContext.fillRect(0, 0, 512, 512)
+    const glowTexture = new THREE.CanvasTexture(glowCanvas)
+    const glowMaterial = new THREE.MeshBasicMaterial({ map: glowTexture, transparent: true, depthWrite: false, toneMapped: false })
+    posterMaterials.push(glowMaterial)
+    const portalHalo = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 5.2), glowMaterial)
+    portalHalo.position.set(0, 0.08, -hallwayLength + 5.31)
+    hallway.add(portalHalo)
+
+    // Soft, diffuse pools of warm light sit on the floor beneath each artwork.
+    // They are transparent overlays rather than shadow maps, keeping the scene
+    // atmospheric without adding a costly real-time shadow pass.
+    const floorGlowMaterial = new THREE.MeshBasicMaterial({
+      map: glowTexture,
+      color: 0xffe2cf,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    })
+    posterMaterials.push(floorGlowMaterial)
+    POSTERS.forEach(poster => {
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 5.8), floorGlowMaterial)
+      pool.rotation.x = -Math.PI / 2
+      pool.position.set(0, -2.958, poster.z + 0.45)
+      hallway.add(pool)
+    })
+
     // A quiet destination at the end of the corridor: a warm plaster portal,
     // restrained brass reveal and a typographic signature.
     const endWall = new THREE.Mesh(
@@ -184,6 +234,22 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     portalOuter.add(portalBottom)
     hallway.add(portalOuter)
 
+    // A second, finer inset line makes the portal read as a crafted niche.
+    const innerFrameMaterial = makeMaterial(0xb8aea3, 0.68, 0.08)
+    const innerSideGeometry = new THREE.BoxGeometry(0.035, 4.72, 0.075)
+    const innerEdgeGeometry = new THREE.BoxGeometry(6.12, 0.035, 0.075)
+    ;[-3.02, 3.02].forEach(x => {
+      const side = new THREE.Mesh(innerSideGeometry, innerFrameMaterial)
+      side.position.set(x, 0.08, 0.055)
+      portalOuter.add(side)
+    })
+    const innerTop = new THREE.Mesh(innerEdgeGeometry, innerFrameMaterial)
+    innerTop.position.set(0, 2.42, 0.055)
+    portalOuter.add(innerTop)
+    const innerBottom = new THREE.Mesh(innerEdgeGeometry, innerFrameMaterial)
+    innerBottom.position.set(0, -2.26, 0.055)
+    portalOuter.add(innerBottom)
+
     const signatureCanvas = document.createElement('canvas')
     signatureCanvas.width = 1024
     signatureCanvas.height = 512
@@ -202,7 +268,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     signatureContext.fillText('THANK YOU FOR VISITING', 512, 365)
 signatureContext.fillStyle = '#d93829'
 signatureContext.font = '700 26px Arial, sans-serif'
-signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
+signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     const signatureTexture = new THREE.CanvasTexture(signatureCanvas)
     signatureTexture.colorSpace = THREE.SRGBColorSpace
     const signatureMaterial = new THREE.MeshBasicMaterial({
@@ -435,17 +501,21 @@ signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
         : null
       if (activePoster === nextGroup) return
       if (activePoster) {
-        activePoster.scale.setScalar(1)
         const oldIndex = POSTERS.findIndex(poster => poster.id === activePoster.userData.projectId)
-        if (oldIndex >= 0) frameMaterials[oldIndex].emissiveIntensity = 0
+        gsap.to(activePoster.scale, { x: 1, y: 1, z: 1, duration: 0.28, ease: 'power2.out', overwrite: true })
+        if (oldIndex >= 0) {
+          gsap.to(frameMaterials[oldIndex], { emissiveIntensity: 0, duration: 0.3, ease: 'power2.out', overwrite: true })
+          if (spotLights[oldIndex]) gsap.to(spotLights[oldIndex], { intensity: 42, duration: 0.3, overwrite: true })
+        }
       }
       activePoster = nextGroup
       if (activePoster) {
-        activePoster.scale.setScalar(1.025)
         const nextIndex = POSTERS.findIndex(poster => poster.id === activePoster.userData.projectId)
+        gsap.to(activePoster.scale, { x: 1.025, y: 1.025, z: 1.025, duration: 0.38, ease: 'power2.out', overwrite: true })
         if (nextIndex >= 0) {
           frameMaterials[nextIndex].emissive.setHex(PALETTE.ember)
-          frameMaterials[nextIndex].emissiveIntensity = 0.22
+          gsap.to(frameMaterials[nextIndex], { emissiveIntensity: 0.2, duration: 0.38, ease: 'power2.out', overwrite: true })
+          if (spotLights[nextIndex]) gsap.to(spotLights[nextIndex], { intensity: 54, duration: 0.38, overwrite: true })
         }
       }
       renderer.domElement.style.cursor = activePoster ? 'pointer' : 'default'
@@ -568,6 +638,12 @@ signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
         invalidateOnRefresh: true,
       },
       onUpdate: () => {
+        if (progressRef.current) {
+          const progress = Math.round(scrollPath.progress * 100)
+          progressRef.current.style.transform = `scaleX(${scrollPath.progress})`
+          progressRef.current.parentElement?.setAttribute('aria-valuenow', String(progress))
+          progressRef.current.parentElement?.setAttribute('aria-valuetext', `${progress}% through the exhibition`)
+        }
         if (focusedPoster) {
           focusedPoster = null
           setFocusedId(null)
@@ -620,6 +696,9 @@ signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
     return () => {
       disposed = true
       if (focusTween) focusTween.kill()
+      posterGroups.forEach(group => gsap.killTweensOf(group.scale))
+      frameMaterials.forEach(material => gsap.killTweensOf(material))
+      spotLights.forEach(light => gsap.killTweensOf(light))
       scrollTween.scrollTrigger?.kill()
       scrollTween.kill()
       gsap.killTweensOf(camera.position)
@@ -681,6 +760,7 @@ signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
             <span>The project gallery below remains available.</span>
           </div>
         </div>
+        <div className="hallway-progress" role="progressbar" aria-label="Exhibition progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0% through the exhibition"><span className="hallway-progress__fill" ref={progressRef} /></div>
         <div className="hallway-preview__controls" aria-label="Gallery project navigation">
           <div className="hallway-preview__caption">
             {POSTERS.map((poster, index) => (
@@ -688,7 +768,7 @@ signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
                 className="hallway-project-button"
                 type="button"
                 key={poster.id}
-                aria-pressed={focusedId === poster.id}
+                aria-label={`Open ${poster.title} project details`}
                 onClick={() => {
                   if (onProjectSelect) onProjectSelect(poster.id)
                   else actionsRef.current?.focusPoster(poster.id)
@@ -704,6 +784,9 @@ signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
             </button>
           )}
           <span className="hallway-preview__hint" aria-hidden="true">SCROLL TO EXPLORE ↓</span>
+          <a className="hallway-contact-link" href="mailto:muhammadaamanbutt@gmail.com" aria-label="Contact the designer by email">
+            GET IN TOUCH <span aria-hidden="true">↗</span>
+          </a>
         </div>
       </div>
     </section>
