@@ -25,6 +25,11 @@ const PALETTE = {
   trim: 0xd6c9b0,
 }
 
+// How the camera leans toward a poster's wall as you walk past it.
+const POSTER_DRIFT = 1.5        // sideways shift toward the wall (world units)
+const POSTER_LOOK = 2.4         // extra sideways aim so the poster stays in view
+const POSTER_REACH = 12         // how far before/after a poster the lean applies
+
 function makeMaterial(color, roughness = 0.82, metalness = 0.02) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness })
 }
@@ -72,7 +77,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     renderer.domElement.setAttribute('role', 'img')
     mount.appendChild(renderer.domElement)
 
-    const hallwayWidth = 10
+    // A narrower hall keeps the walls (and the posters on them) closer to you.
+    const hallwayWidth = 8
     const hallwayHeight = 6
     const hallwayLength = 80
     const posterWidth = 3.2
@@ -127,10 +133,10 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     ;[-1, 1].forEach(side => {
       const ceilingReveal = new THREE.Mesh(ceilingRevealGeometry, brassMaterial)
-      ceilingReveal.position.set(side * 4.15, hallwayHeight / 2 - 0.035, corridorCenterZ)
+      ceilingReveal.position.set(side * (hallwayWidth / 2 - 0.85), hallwayHeight / 2 - 0.035, corridorCenterZ)
       hallway.add(ceilingReveal)
       const coveLight = new THREE.Mesh(coveLightGeometry, coveLightMaterial)
-      coveLight.position.set(side * 3.98, hallwayHeight / 2 - 0.075, corridorCenterZ)
+      coveLight.position.set(side * (hallwayWidth / 2 - 1.02), hallwayHeight / 2 - 0.075, corridorCenterZ)
       hallway.add(coveLight)
       const lowerRail = new THREE.Mesh(revealRailGeometry, revealMaterial)
       lowerRail.position.set(side * (hallwayWidth / 2 - 0.035), -2.28, corridorCenterZ)
@@ -207,7 +213,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     })
 
     // A quiet destination at the end of the corridor: a warm plaster portal,
-    // restrained brass reveal and a typographic signature.
+    // restrained reveal and a typographic signature.
     const endWall = new THREE.Mesh(
       new THREE.PlaneGeometry(hallwayWidth, hallwayHeight),
       makeMaterial(0xf2ece5, 0.96, 0),
@@ -312,7 +318,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     const thresholdGeometry = new THREE.BoxGeometry(hallwayWidth - 0.55, 0.024, 0.045)
     ;[-1, 1].forEach(side => {
       const floorBorder = new THREE.Mesh(floorBorderGeometry, revealMaterial)
-      floorBorder.position.set(side * 4.72, -2.965, corridorCenterZ)
+      floorBorder.position.set(side * (hallwayWidth / 2 - 0.28), -2.965, corridorCenterZ)
       hallway.add(floorBorder)
     })
     POSTERS.forEach(poster => {
@@ -493,8 +499,9 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     })
 
     // Additive features from hallwayEnhancements.js: soft plaster, slim sconces,
-    // ceiling downlights, a "Back to start" button, mouse parallax, and nav pills
-    // that follow the poster you are at. enhancements.dispose() removes it all.
+    // ceiling downlights, drifting dust, a "Back to start" button, mouse parallax,
+    // and nav pills that follow the poster you are at. enhancements.dispose()
+    // removes it all.
     const enhancements = addHallwayEnhancements({
       renderer,
       camera,
@@ -560,7 +567,8 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       if (focusTween) focusTween.kill()
       gsap.killTweensOf(camera.position)
       gsap.killTweensOf(lookTarget)
-      const insideX = poster.side === 'left' ? -2.05 : 2.05
+      // Same distance from the wall as before, now measured from the narrower hall.
+      const insideX = (poster.side === 'left' ? -1 : 1) * (hallwayWidth / 2 - 2.95)
       focusTween = gsap.to(camera.position, {
         x: insideX,
         y: 0.12,
@@ -584,8 +592,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       if (focusTween) focusTween.kill()
       gsap.killTweensOf(camera.position)
       gsap.killTweensOf(lookTarget)
-      camera.position.set(0, 0, -scrollPath.progress * 65)
-      lookTarget.set(0, 0, camera.position.z - 12)
+      applyScrollCamera()
     }
 
     actionsRef.current = { focusPoster, resetFocus }
@@ -657,6 +664,24 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     resize()
 
     const scrollPath = { progress: 0 }
+
+    // Walk down the hall, leaning toward each poster's wall as you pass it so the
+    // artwork fills more of the screen. The lean eases in and out around each poster.
+    const applyScrollCamera = () => {
+      const z = -scrollPath.progress * 65
+      let x = 0
+      let look = 0
+      POSTERS.forEach(poster => {
+        const side = poster.side === 'left' ? -1 : 1
+        const t = Math.max(0, 1 - Math.abs(z - (poster.z + 5)) / POSTER_REACH)
+        const weight = t * t * (3 - 2 * t)
+        x += side * weight * POSTER_DRIFT
+        look += side * weight * POSTER_LOOK
+      })
+      camera.position.set(x, 0, z)
+      lookTarget.set(x + look, 0, z - 12)
+    }
+
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const scrollTween = gsap.timeline({
       scrollTrigger: {
@@ -680,8 +705,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
           gsap.killTweensOf(camera.position)
           gsap.killTweensOf(lookTarget)
         }
-        camera.position.z = -scrollPath.progress * 65
-        lookTarget.set(0, 0, camera.position.z - 12)
+        applyScrollCamera()
       },
     })
     // Hold the initial composition briefly so the sticky hallway can settle into view.

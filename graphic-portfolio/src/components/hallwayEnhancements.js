@@ -8,6 +8,7 @@ import * as THREE from 'three'
  *  - soft plaster wall texture + faint crown / base shading
  *  - slim wall sconces with a light warm wash
  *  - ceiling downlights
+ *  - drifting dust motes in the light (one Points draw call)
  *  - "Back to start" button on the end wall
  *  - gentle mouse parallax
  *  - nav pill + hint text that follow the poster you are standing at
@@ -49,6 +50,8 @@ export function addHallwayEnhancements({
   const geo = g => track(geometries, g)
   const mat = m => track(materials, m)
   const anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const finePointer = window.matchMedia('(pointer: fine)').matches
 
   const makeCanvas = (w, h) => {
     const canvas = document.createElement('canvas')
@@ -146,7 +149,7 @@ export function addHallwayEnhancements({
       sides.forEach(side => {
         dummy.rotation.set(Math.PI / 2, 0, 0)
         dummy.scale.set(1, 1, 1)
-        dummy.position.set(side * 4.45, H / 2 - 0.008, z)
+        dummy.position.set(side * (half - 0.55), H / 2 - 0.008, z)
         dummy.updateMatrix()
         dots.setMatrixAt(i, dummy.matrix)
         dummy.scale.set(1.15, 1.15, 1)
@@ -195,7 +198,42 @@ export function addHallwayEnhancements({
     })
   }
 
-  /* ---------- 5. "Back to start" button on the end wall ---------- */
+  /* ---------- 5. drifting dust motes (a single Points draw call) ---------- */
+  let animateDust = () => {}
+  {
+    const count = 110
+    const base = new Float32Array(count * 3)
+    const phase = new Float32Array(count)
+    for (let i = 0; i < count; i += 1) {
+      base[i * 3] = (Math.random() * 2 - 1) * (half - 0.6)
+      base[i * 3 + 1] = (Math.random() * 2 - 1) * (H / 2 - 0.5)
+      base[i * 3 + 2] = -Math.random() * (L - 8)
+      phase[i] = Math.random() * Math.PI * 2
+    }
+    const positions = new Float32Array(base)
+    const geometry = geo(new THREE.BufferGeometry())
+    const attribute = new THREE.BufferAttribute(positions, 3)
+    geometry.setAttribute('position', attribute)
+    const material = mat(new THREE.PointsMaterial({
+      map: glowTexture, color: 0xfff3dc, size: 0.3, transparent: true, opacity: 0.32,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true,
+    }))
+    const motes = new THREE.Points(geometry, material)
+    motes.frustumCulled = false
+    root.add(motes)
+    animateDust = time => {
+      const t = time * 0.00035
+      for (let i = 0; i < count; i += 1) {
+        const p = phase[i]
+        positions[i * 3] = base[i * 3] + Math.sin(t + p) * 0.25
+        positions[i * 3 + 1] = base[i * 3 + 1] + Math.sin(t * 1.3 + p * 2) * 0.18
+        positions[i * 3 + 2] = base[i * 3 + 2] + Math.cos(t * 0.8 + p) * 0.3
+      }
+      attribute.needsUpdate = true
+    }
+  }
+
+  /* ---------- 6. "Back to start" button on the end wall ---------- */
   const backZ = -L + 5.655
   const backY = -1.5
   const backTextures = {}
@@ -224,8 +262,6 @@ export function addHallwayEnhancements({
 
   const raycaster = new THREE.Raycaster()
   const pointer = new THREE.Vector2()
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const finePointer = window.matchMedia('(pointer: fine)').matches
   const backReachable = () => camera.position.z < -50
   const hitsBack = event => {
     if (!backReachable()) return false
@@ -254,7 +290,7 @@ export function addHallwayEnhancements({
   renderer.domElement.addEventListener('pointermove', onBackMove)
   renderer.domElement.addEventListener('click', onBackClick)
 
-  /* ---------- 6. parallax + poster-aware nav ---------- */
+  /* ---------- 7. parallax + poster-aware nav ---------- */
   const aim = new THREE.Vector3()
   const useParallax = finePointer && !reduceMotion
   let mx = 0
@@ -299,6 +335,7 @@ export function addHallwayEnhancements({
     px += (targetX - px) * 0.06
     py += (targetY - py) * 0.06
     aim.set(lookTarget.x + px * 1.1, lookTarget.y - py * 0.45, lookTarget.z)
+    if (!reduceMotion) animateDust(performance.now())
     syncNav()
   }
 
