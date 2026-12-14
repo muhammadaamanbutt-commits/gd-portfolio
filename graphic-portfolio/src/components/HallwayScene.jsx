@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { addHallwayEnhancements } from './hallwayEnhancements'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -17,6 +18,11 @@ const PALETTE = {
   maroon: 0x5c0e16,
   crimson: 0xc81e2c,
   ember: 0xff6a3d,
+  // Light, quiet architecture tones derived from the site's ash + parchment.
+  wall: 0xdad3ca,
+  floor: 0xd8cfc5,
+  ceiling: 0xe9e2d9,
+  trim: 0xd6c9b0,
 }
 
 function makeMaterial(color, roughness = 0.82, metalness = 0.02) {
@@ -80,9 +86,9 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const frameMaterials = []
     const spotLights = []
 
-    const wallMaterial = makeMaterial(0xcfc7be, 0.94, 0)
-    const ceilingMaterial = makeMaterial(0x9b7f50, 0.9, 0.12)
-    const floorMaterial = makeMaterial(0xc8beb4, 0.82, 0.01)
+    const wallMaterial = makeMaterial(PALETTE.wall, 0.94, 0)
+    const ceilingMaterial = makeMaterial(PALETTE.ceiling, 0.9, 0)
+    const floorMaterial = makeMaterial(PALETTE.floor, 0.82, 0.01)
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(hallwayWidth, hallwayLength), floorMaterial)
     floor.rotation.x = -Math.PI / 2
@@ -108,8 +114,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     // Subtle gallery architecture: continuous dado rails and evenly spaced
     // shallow pilasters add rhythm without competing with the project artwork.
-    const revealMaterial = makeMaterial(0xb8aea3, 0.88, 0.015)
-    const brassMaterial = makeMaterial(0x9b7958, 0.52, 0.2)
+    const revealMaterial = makeMaterial(0xc4baae, 0.88, 0.015)
+    const brassMaterial = makeMaterial(PALETTE.trim, 0.55, 0.06)
     const revealRailGeometry = new THREE.BoxGeometry(0.075, 0.055, hallwayLength - 2.2)
     const upperRailGeometry = new THREE.BoxGeometry(0.07, 0.035, hallwayLength - 2.2)
     const baseboardGeometry = new THREE.BoxGeometry(0.075, 0.14, hallwayLength - 2.2)
@@ -153,7 +159,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     // Fine vertical shadow joints break up the long plaster runs between bays.
     const wallJointGeometry = new THREE.BoxGeometry(0.025, 3.95, 0.035)
-    const wallJointMaterial = makeMaterial(0xb8aea3, 0.96, 0)
+    const wallJointMaterial = makeMaterial(0xc4baae, 0.96, 0)
     ;[-1, 1].forEach(side => {
       ;[-10, -30, -50, -70].forEach(z => {
         const joint = new THREE.Mesh(wallJointGeometry, wallJointMaterial)
@@ -235,7 +241,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     hallway.add(portalOuter)
 
     // A second, finer inset line makes the portal read as a crafted niche.
-    const innerFrameMaterial = makeMaterial(0xb8aea3, 0.68, 0.08)
+    const innerFrameMaterial = makeMaterial(0xc4baae, 0.68, 0.08)
     const innerSideGeometry = new THREE.BoxGeometry(0.035, 4.72, 0.075)
     const innerEdgeGeometry = new THREE.BoxGeometry(6.12, 0.035, 0.075)
     ;[-3.02, 3.02].forEach(x => {
@@ -260,7 +266,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     signatureContext.fillStyle = '#5c0e16'
     signatureContext.font = '700 190px Georgia, serif'
     signatureContext.fillText('AB', 512, 190)
-    signatureContext.fillStyle = '#9b7f50'
+    signatureContext.fillStyle = '#c81e2c'
     signatureContext.fillRect(352, 310, 320, 3)
     signatureContext.fillStyle = '#5c0e16'
     signatureContext.font = '600 34px Arial, sans-serif'
@@ -301,7 +307,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     const framePinstripeSideGeometry = new THREE.BoxGeometry(0.016, posterHeight + 0.045, 0.012)
     const framePinstripeEdgeGeometry = new THREE.BoxGeometry(posterWidth + 0.045, 0.016, 0.012)
     const floorBorderGeometry = new THREE.BoxGeometry(0.018, 0.012, hallwayLength - 3.2)
-    // Paired brass floor inlays mark each exhibition threshold with a
+    // Paired floor inlays mark each exhibition threshold with a
     // restrained architectural cue visible as the visitor moves forward.
     const thresholdGeometry = new THREE.BoxGeometry(hallwayWidth - 0.55, 0.024, 0.045)
     ;[-1, 1].forEach(side => {
@@ -318,11 +324,11 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     })
 
     // Recessed warm ceiling luminaires mark each exhibition bay. The slim
-    // brass housings and diffused ivory lenses add a gallery-grade light cue
+    // housings and diffused ivory lenses add a gallery-grade light cue
     // without introducing a new color or competing with the poster artwork.
     const fixtureHousingGeometry = new THREE.BoxGeometry(1.35, 0.055, 0.42)
     const fixtureLensGeometry = new THREE.BoxGeometry(1.17, 0.018, 0.29)
-    const fixtureHousingMaterial = makeMaterial(0x9b7f50, 0.42, 0.28)
+    const fixtureHousingMaterial = makeMaterial(PALETTE.trim, 0.5, 0.08)
     const fixtureLensMaterial = new THREE.MeshStandardMaterial({
       color: 0xffeee5,
       emissive: 0xffd7c2,
@@ -372,7 +378,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       const frameBottom = new THREE.Mesh(frameEdgeGeometry, frameMaterial)
       frameBottom.position.y = -(posterHeight / 2 + frameRailWidth / 2)
       group.add(frameBottom)
-      // Fine bronze pinstripes catch light on the outer face of each frame.
+      // Fine pinstripes catch light on the outer face of each frame.
       const pinLeft = new THREE.Mesh(framePinstripeSideGeometry, brassMaterial)
       pinLeft.position.set(-(posterWidth / 2 + frameRailWidth / 2), 0, frameDepth / 2 + 0.006)
       group.add(pinLeft)
@@ -461,7 +467,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       const ctx = plaqueCanvas.getContext('2d')
       ctx.fillStyle = '#e4dfca'
       ctx.fillRect(0, 0, 768, 240)
-      ctx.strokeStyle = '#9b7f50'
+      ctx.strokeStyle = '#c9bda8'
       ctx.lineWidth = 5
       ctx.strokeRect(8, 8, 752, 224)
       ctx.fillStyle = '#d93829'
@@ -484,6 +490,29 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       plaque.position.set(side * (hallwayWidth / 2 - 0.075), 1.82, poster.z + 2.8)
       plaque.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2
       hallway.add(plaque)
+    })
+
+    // Additive features from hallwayEnhancements.js: soft plaster, slim sconces,
+    // ceiling downlights, a "Back to start" button, mouse parallax, and nav pills
+    // that follow the poster you are at. enhancements.dispose() removes it all.
+    const enhancements = addHallwayEnhancements({
+      renderer,
+      camera,
+      lookTarget,
+      hallway,
+      section,
+      posters: POSTERS,
+      dims: {
+        width: hallwayWidth,
+        height: hallwayHeight,
+        length: hallwayLength,
+        posterWidth,
+        posterHeight,
+        centerZ: corridorCenterZ,
+      },
+      glowTexture,
+      wallMaterial,
+      isFocused: () => Boolean(focusedPoster),
     })
 
     const updatePointer = event => {
@@ -665,7 +694,8 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     const render = () => {
       framePending = false
       if (!isInView || document.hidden) return
-      camera.lookAt(lookTarget)
+      enhancements.update()
+      camera.lookAt(enhancements.aim)
       renderer.render(scene, camera)
       framePending = true
       animationFrame = window.requestAnimationFrame(render)
@@ -713,6 +743,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave)
       renderer.domElement.removeEventListener('click', onClick)
       resizeObserver.disconnect()
+      enhancements.dispose()
 
       posterMaterials.forEach(material => {
         material.map?.dispose()

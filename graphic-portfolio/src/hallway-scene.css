@@ -147,6 +147,18 @@
 .hallway-project-button[aria-pressed="true"] span {
   color: #ffb18e;
 }
+/* The pill for the door you are standing at (set by hallwayEnhancements.js). */
+.hallway-project-button[data-near="true"] {
+  border-color: #d93829;
+  background: #fff7e3;
+  box-shadow: 0 0 0 2px #d93829, 0 8px 22px rgba(70, 50, 30, .22);
+  transform: translateY(-2px);
+}
+.hallway-project-button[data-near="true"]:hover {
+  border-color: #5c0e16;
+  background: #5c0e16;
+  box-shadow: 0 8px 22px rgba(70, 50, 30, .22);
+}
 .hallway-project-button:focus-visible,
 .hallway-reset-button:focus-visible {
   outline: 2px solid #5c0e16;
