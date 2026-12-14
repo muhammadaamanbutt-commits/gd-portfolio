@@ -386,3 +386,299 @@
   .project-detail-screen__poster-target img { transition: none; }
   .project-detail-screen__flying-poster { transition: none !important; }
 }
+
+/* Clear, persistent close control on the full-screen project view. */
+.project-detail-screen__close {
+  position: relative;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.85rem;
+  width: 2.85rem;
+  height: 2.85rem;
+  padding: 0;
+  border: 1px solid rgba(243, 226, 184, .58);
+  border-radius: 50%;
+  background: rgba(92, 14, 22, .72);
+  color: #f3e2b8;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 .35rem 1.2rem rgba(0, 0, 0, .28);
+  transition: background .2s ease, border-color .2s ease, transform .2s ease;
+}
+.project-detail-screen__close > span {
+  display: block;
+  font-size: 2rem;
+  font-weight: 400;
+  line-height: .8;
+  transform: translateY(-1px);
+}
+.project-detail-screen__close:hover {
+  background: #5c0e16;
+  border-color: #ff9a72;
+  transform: rotate(90deg);
+}
+.project-detail-screen__details .project-drawer__variant {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 8rem));
+  gap: 1rem;
+}
+.project-drawer__variant-choice {
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+  padding: .45rem;
+  border: 1px solid rgba(243, 226, 184, .2);
+  border-radius: 2px;
+  background: rgba(243, 226, 184, .035);
+  color: #c8b9b2;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .2s ease, background .2s ease, color .2s ease;
+}
+.project-drawer__variant-choice img {
+  display: block;
+  width: 100%;
+  max-height: 10rem;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
+  background: #12060a;
+}
+.project-drawer__variant-choice span {
+  font-size: .62rem;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.project-drawer__variant-choice.is-selected {
+  border-color: #ff9a72;
+  background: rgba(200, 30, 44, .14);
+  color: #f3e2b8;
+  box-shadow: 0 0 0 1px rgba(255, 106, 61, .2);
+}
+.project-drawer__variant-choice:focus-visible,
+.project-detail-screen__close:focus-visible {
+  outline: 2px solid #ff6a3d;
+  outline-offset: 4px;
+}
+@media (max-width: 48rem) {
+  .project-detail-screen__details .project-drawer__variant {
+    grid-template-columns: repeat(2, minmax(0, 7rem));
+  }
+}
+
+/* Keep the return control floating above the site header and project content. */
+.project-detail-screen .project-detail-screen__close {
+  position: fixed !important;
+  top: max(5.25rem, calc(env(safe-area-inset-top, 0px) + 4.75rem));
+  right: clamp(1rem, 3vw, 2.5rem);
+  z-index: 99999 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  width: auto;
+  min-width: 3.1rem;
+  height: 3.1rem;
+  padding: 0 .95rem;
+  border: 1px solid rgba(243, 226, 184, .72) !important;
+  border-radius: 999px;
+  background: #5c0e16 !important;
+  color: #f3e2b8 !important;
+  box-shadow: 0 .45rem 1.5rem rgba(0, 0, 0, .55);
+  opacity: 1 !important;
+  visibility: visible !important;
+  cursor: pointer;
+}
+.project-detail-screen .project-detail-screen__close-icon {
+  font-size: 2rem;
+  line-height: .8;
+}
+.project-detail-screen .project-detail-screen__close-text {
+  display: inline;
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+  white-space: nowrap;
+}
+.project-detail-screen .project-detail-screen__close:hover {
+  background: #8b1822 !important;
+  border-color: #ff9a72 !important;
+}
+@media (max-width: 48rem) {
+  .project-detail-screen .project-detail-screen__close {
+    top: max(5rem, calc(env(safe-area-inset-top, 0px) + 4.5rem));
+    right: .85rem;
+    height: 2.8rem;
+    min-width: 2.8rem;
+    padding-inline: .75rem;
+  }
+}
+
+/* Minimal cross-only control: no pill, border, background, or rotation. */
+.project-detail-screen .project-detail-screen__close {
+  position: fixed !important;
+  top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 1rem));
+  right: clamp(1.25rem, 3vw, 2.75rem);
+  z-index: 99999 !important;
+  display: grid !important;
+  place-items: center;
+  width: 2.75rem;
+  min-width: 0;
+  height: 2.75rem;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  color: #f3e2b8 !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  cursor: pointer;
+  transform: none !important;
+  transition: color .18s ease, opacity .18s ease;
+}
+.project-detail-screen .project-detail-screen__close-icon {
+  display: block;
+  font-family: Arial, sans-serif;
+  font-size: 2.65rem;
+  font-weight: 300;
+  line-height: 1;
+  transform: none;
+}
+.project-detail-screen .project-detail-screen__close:hover,
+.project-detail-screen .project-detail-screen__close:active {
+  background: transparent !important;
+  border: 0 !important;
+  color: #ff9a72 !important;
+  opacity: .82;
+  transform: none !important;
+}
+.project-detail-screen .project-detail-screen__close:focus-visible {
+  outline: 1px solid #ff6a3d;
+  outline-offset: 3px;
+}
+@media (max-width: 48rem) {
+  .project-detail-screen .project-detail-screen__close {
+    top: max(.85rem, calc(env(safe-area-inset-top, 0px) + .65rem));
+    right: .85rem;
+  }
+}
+
+/* The close control is a direct child of the full-screen overlay so it
+   cannot be hidden by the animated panel's stacking context. */
+.project-detail-screen > .project-detail-screen__close {
+  position: fixed !important;
+  inset: 1.25rem 1.5rem auto auto !important;
+  z-index: 2147483000 !important;
+  display: block !important;
+  width: 3.25rem !important;
+  height: 3.25rem !important;
+  min-width: 3.25rem !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: visible !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #f3e2b8 !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  cursor: pointer !important;
+  transform: none !important;
+  pointer-events: auto !important;
+  line-height: 1 !important;
+}
+.project-detail-screen > .project-detail-screen__close .project-detail-screen__close-icon {
+  display: block !important;
+  color: #f3e2b8 !important;
+  font-family: Arial, Helvetica, sans-serif !important;
+  font-size: 3.25rem !important;
+  font-weight: 300 !important;
+  line-height: .9 !important;
+  text-align: center !important;
+  text-shadow: 0 1px 8px #12060a, 0 0 3px #12060a !important;
+}
+.project-detail-screen > .project-detail-screen__close:hover,
+.project-detail-screen > .project-detail-screen__close:active {
+  color: #ff9a72 !important;
+  background: transparent !important;
+  border: 0 !important;
+  transform: none !important;
+}
+.project-detail-screen > .project-detail-screen__close:hover .project-detail-screen__close-icon {
+  color: #ff9a72 !important;
+}
+@media (max-width: 48rem) {
+  .project-detail-screen > .project-detail-screen__close {
+    inset: max(.75rem, env(safe-area-inset-top, 0px)) .75rem auto auto !important;
+    width: 3rem !important;
+    height: 3rem !important;
+  }
+}
+
+/* Rendered in document.body so the close cross sits above the site header too. */
+body > .project-detail-screen__close {
+  position: fixed !important;
+  top: max(1.1rem, env(safe-area-inset-top, 0px)) !important;
+  right: clamp(1.25rem, 3vw, 2.75rem) !important;
+  z-index: 2147483647 !important;
+  display: grid !important;
+  place-items: center !important;
+  width: 3rem !important;
+  height: 3rem !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #f3e2b8 !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  appearance: none !important;
+  cursor: pointer !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
+body > .project-detail-screen__close .project-detail-screen__close-icon {
+  position: relative;
+  display: block;
+  width: 1.8rem;
+  height: 1.8rem;
+}
+body > .project-detail-screen__close .project-detail-screen__close-icon::before,
+body > .project-detail-screen__close .project-detail-screen__close-icon::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: #f3e2b8;
+  box-shadow: 0 1px 5px #12060a;
+  transform: translateY(-50%) rotate(45deg);
+}
+body > .project-detail-screen__close .project-detail-screen__close-icon::after {
+  transform: translateY(-50%) rotate(-45deg);
+}
+body > .project-detail-screen__close:hover {
+  background: transparent !important;
+  border: 0 !important;
+  transform: none !important;
+}
+body > .project-detail-screen__close:hover .project-detail-screen__close-icon::before,
+body > .project-detail-screen__close:hover .project-detail-screen__close-icon::after {
+  background: #ff9a72;
+}
+body > .project-detail-screen__close:focus-visible {
+  outline: 1px solid #ff6a3d;
+  outline-offset: 2px;
+}
+@media (max-width: 48rem) {
+  body > .project-detail-screen__close {
+    top: max(.65rem, env(safe-area-inset-top, 0px)) !important;
+    right: .7rem !important;
+  }
+}

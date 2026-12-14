@@ -324,7 +324,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       const hit = raycaster.intersectObjects(posterMeshes, false)[0]
       if (hit?.object?.userData.projectId) {
         const projectId = hit.object.userData.projectId
-        if (onProjectSelect) onProjectSelect(projectId, getPosterScreenRect(projectId))
+        if (onProjectSelect) onProjectSelect(projectId, getPosterScreenRect(projectId), POSTERS.find(item => item.id === projectId)?.image)
         else focusPoster(projectId)
       }
     }

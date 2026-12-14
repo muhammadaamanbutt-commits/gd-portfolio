@@ -12,9 +12,14 @@ export default function ProjectGallery() {
   const selectionSequenceRef = useRef(0)
   const setSceneNavigation = useCallback(actions => { sceneNavigationRef.current = actions }, [])
 
-  const openProject = useCallback((projectId, originRect = null) => {
+  const openProject = useCallback((projectId, originRect = null, visibleImage = null) => {
     const project = projects.find(item => item.id === projectId)
-    if (project) setActiveSelection({ project, originRect, key: ++selectionSequenceRef.current })
+    if (project) setActiveSelection({
+      project,
+      originRect,
+      initialImage: visibleImage || project.image,
+      key: ++selectionSequenceRef.current,
+    })
   }, [])
 
   const closeProject = useCallback(() => {
@@ -23,7 +28,12 @@ export default function ProjectGallery() {
   }, [])
 
   const navigateProject = useCallback(project => {
-    setActiveSelection({ project, originRect: null, key: ++selectionSequenceRef.current })
+    setActiveSelection({
+      project,
+      originRect: null,
+      initialImage: project.image,
+      key: ++selectionSequenceRef.current,
+    })
   }, [])
 
   return (
@@ -44,6 +54,7 @@ export default function ProjectGallery() {
         key={activeSelection?.key ?? 'closed'}
         project={activeSelection?.project ?? null}
         originRect={activeSelection?.originRect ?? null}
+        initialImage={activeSelection?.initialImage ?? null}
         projects={projects}
         onClose={closeProject}
         onNavigate={navigateProject}
