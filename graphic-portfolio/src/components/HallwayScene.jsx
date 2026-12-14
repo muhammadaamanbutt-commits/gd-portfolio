@@ -12,7 +12,7 @@ const POSTERS = [
 ]
 
 const PALETTE = {
-  ash: 0xefe6de,
+  ash: 0xcfc7be,
   parchment: 0xf3e2b8,
   maroon: 0x5c0e16,
   crimson: 0xc81e2c,
@@ -79,9 +79,9 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const frameMaterials = []
     const spotLights = []
 
-    const wallMaterial = makeMaterial(PALETTE.ash, 0.92, 0)
-    const ceilingMaterial = makeMaterial(PALETTE.parchment, 0.94, 0)
-    const floorMaterial = makeMaterial(0xc8b9b2, 0.42, 0.12)
+    const wallMaterial = makeMaterial(0xcfc7be, 0.94, 0)
+    const ceilingMaterial = makeMaterial(0x9b7f50, 0.9, 0.12)
+    const floorMaterial = makeMaterial(0xc8beb4, 0.82, 0.01)
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(hallwayWidth, hallwayLength), floorMaterial)
     floor.rotation.x = -Math.PI / 2
@@ -107,19 +107,24 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     // Subtle gallery architecture: continuous dado rails and evenly spaced
     // shallow pilasters add rhythm without competing with the project artwork.
-    const revealMaterial = makeMaterial(0xb8aea3, 0.86, 0.035)
-    const brassMaterial = makeMaterial(0x9b7f50, 0.48, 0.24)
+    const revealMaterial = makeMaterial(0xb8aea3, 0.88, 0.015)
+    const brassMaterial = makeMaterial(0x9b7958, 0.52, 0.2)
     const revealRailGeometry = new THREE.BoxGeometry(0.075, 0.055, hallwayLength - 2.2)
     const upperRailGeometry = new THREE.BoxGeometry(0.07, 0.035, hallwayLength - 2.2)
     const baseboardGeometry = new THREE.BoxGeometry(0.075, 0.14, hallwayLength - 2.2)
     const pilasterGeometry = new THREE.BoxGeometry(0.11, 4.85, 0.13)
     const pilasterInlayGeometry = new THREE.BoxGeometry(0.018, 4.55, 0.018)
     const ceilingRevealGeometry = new THREE.BoxGeometry(0.028, 0.025, hallwayLength - 2.2)
+    const coveLightGeometry = new THREE.BoxGeometry(0.035, 0.012, hallwayLength - 3.2)
+    const coveLightMaterial = new THREE.MeshBasicMaterial({ color: 0xffe8df })
 
     ;[-1, 1].forEach(side => {
       const ceilingReveal = new THREE.Mesh(ceilingRevealGeometry, brassMaterial)
       ceilingReveal.position.set(side * 4.15, hallwayHeight / 2 - 0.035, corridorCenterZ)
       hallway.add(ceilingReveal)
+      const coveLight = new THREE.Mesh(coveLightGeometry, coveLightMaterial)
+      coveLight.position.set(side * 3.98, hallwayHeight / 2 - 0.075, corridorCenterZ)
+      hallway.add(coveLight)
       const lowerRail = new THREE.Mesh(revealRailGeometry, revealMaterial)
       lowerRail.position.set(side * (hallwayWidth / 2 - 0.035), -2.28, corridorCenterZ)
       hallway.add(lowerRail)
@@ -149,14 +154,14 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     // restrained brass reveal and a typographic signature.
     const endWall = new THREE.Mesh(
       new THREE.PlaneGeometry(hallwayWidth, hallwayHeight),
-      makeMaterial(0xf2ece5, 0.94, 0),
+      makeMaterial(0xf2ece5, 0.96, 0),
     )
     endWall.position.set(0, 0, -hallwayLength + 5.15)
     hallway.add(endWall)
 
     const portalBacking = new THREE.Mesh(
       new THREE.PlaneGeometry(6.8, 4.95),
-      makeMaterial(0xe4dfca, 0.9, 0),
+      makeMaterial(0xede8d5, 0.94, 0),
     )
     portalBacking.position.set(0, 0.08, -hallwayLength + 5.28)
     hallway.add(portalBacking)
@@ -194,7 +199,10 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     signatureContext.fillStyle = '#5c0e16'
     signatureContext.font = '600 34px Arial, sans-serif'
     signatureContext.letterSpacing = '8px'
-    signatureContext.fillText('THANK YOU FOR VISITING', 512, 375)
+    signatureContext.fillText('THANK YOU FOR VISITING', 512, 365)
+signatureContext.fillStyle = '#d93829'
+signatureContext.font = '700 26px Arial, sans-serif'
+signatureContext.fillText('GET IN TOUCH  ?', 512, 440)
     const signatureTexture = new THREE.CanvasTexture(signatureCanvas)
     signatureTexture.colorSpace = THREE.SRGBColorSpace
     const signatureMaterial = new THREE.MeshBasicMaterial({
@@ -210,24 +218,31 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     scene.add(hallway)
 
-    const ambient = new THREE.HemisphereLight(0xfff8ed, 0xb6a69d, 1.65)
+    const ambient = new THREE.HemisphereLight(0xfff3e9, 0xb99a8c, 1.8)
     scene.add(ambient)
-    const keyLight = new THREE.DirectionalLight(0xfff4e7, 1.25)
+    const keyLight = new THREE.DirectionalLight(0xffe9dc, 1.15)
     keyLight.position.set(-2, 5.5, 3)
     scene.add(keyLight)
-    const portalGlow = new THREE.PointLight(0xffe4c5, 4.5, 17, 2)
+    const portalGlow = new THREE.PointLight(0xffdfc9, 4.2, 17, 2)
     portalGlow.position.set(0, 1.35, -69)
     scene.add(portalGlow)
 
     const posterGeometry = new THREE.PlaneGeometry(posterWidth, posterHeight)
-    const frameGeometry = new THREE.BoxGeometry(
-      posterWidth + 0.14,
-      posterHeight + 0.14,
-      0.065,
-    )
+    const frameRailWidth = 0.07
+    const frameDepth = 0.065
+    const frameSideGeometry = new THREE.BoxGeometry(frameRailWidth, posterHeight + frameRailWidth, frameDepth)
+    const frameEdgeGeometry = new THREE.BoxGeometry(posterWidth + frameRailWidth * 2, frameRailWidth, frameDepth)
+    const framePinstripeSideGeometry = new THREE.BoxGeometry(0.016, posterHeight + 0.045, 0.012)
+    const framePinstripeEdgeGeometry = new THREE.BoxGeometry(posterWidth + 0.045, 0.016, 0.012)
+    const floorBorderGeometry = new THREE.BoxGeometry(0.018, 0.012, hallwayLength - 3.2)
     // Paired brass floor inlays mark each exhibition threshold with a
     // restrained architectural cue visible as the visitor moves forward.
     const thresholdGeometry = new THREE.BoxGeometry(hallwayWidth - 0.55, 0.024, 0.045)
+    ;[-1, 1].forEach(side => {
+      const floorBorder = new THREE.Mesh(floorBorderGeometry, revealMaterial)
+      floorBorder.position.set(side * 4.72, -2.965, corridorCenterZ)
+      hallway.add(floorBorder)
+    })
     POSTERS.forEach(poster => {
       ;[-0.11, 0.11].forEach(offset => {
         const threshold = new THREE.Mesh(thresholdGeometry, brassMaterial)
@@ -243,8 +258,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const fixtureLensGeometry = new THREE.BoxGeometry(1.17, 0.018, 0.29)
     const fixtureHousingMaterial = makeMaterial(0x9b7f50, 0.42, 0.28)
     const fixtureLensMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfff0d5,
-      emissive: 0xffdba8,
+      color: 0xffeee5,
+      emissive: 0xffd7c2,
       emissiveIntensity: 0.42,
       roughness: 0.48,
       metalness: 0.04,
@@ -278,8 +293,32 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
       const frameMaterial = makeMaterial(PALETTE.parchment, 0.38, 0.08)
       frameMaterials.push(frameMaterial)
-      const frame = new THREE.Mesh(frameGeometry, frameMaterial)
-      group.add(frame)
+      // Four narrow rails form a true picture frame rather than a solid panel.
+      const frameLeft = new THREE.Mesh(frameSideGeometry, frameMaterial)
+      frameLeft.position.x = -(posterWidth / 2 + frameRailWidth / 2)
+      group.add(frameLeft)
+      const frameRight = new THREE.Mesh(frameSideGeometry, frameMaterial)
+      frameRight.position.x = posterWidth / 2 + frameRailWidth / 2
+      group.add(frameRight)
+      const frameTop = new THREE.Mesh(frameEdgeGeometry, frameMaterial)
+      frameTop.position.y = posterHeight / 2 + frameRailWidth / 2
+      group.add(frameTop)
+      const frameBottom = new THREE.Mesh(frameEdgeGeometry, frameMaterial)
+      frameBottom.position.y = -(posterHeight / 2 + frameRailWidth / 2)
+      group.add(frameBottom)
+      // Fine bronze pinstripes catch light on the outer face of each frame.
+      const pinLeft = new THREE.Mesh(framePinstripeSideGeometry, brassMaterial)
+      pinLeft.position.set(-(posterWidth / 2 + frameRailWidth / 2), 0, frameDepth / 2 + 0.006)
+      group.add(pinLeft)
+      const pinRight = new THREE.Mesh(framePinstripeSideGeometry, brassMaterial)
+      pinRight.position.set(posterWidth / 2 + frameRailWidth / 2, 0, frameDepth / 2 + 0.006)
+      group.add(pinRight)
+      const pinTop = new THREE.Mesh(framePinstripeEdgeGeometry, brassMaterial)
+      pinTop.position.set(0, posterHeight / 2 + frameRailWidth / 2, frameDepth / 2 + 0.006)
+      group.add(pinTop)
+      const pinBottom = new THREE.Mesh(framePinstripeEdgeGeometry, brassMaterial)
+      pinBottom.position.set(0, -(posterHeight / 2 + frameRailWidth / 2), frameDepth / 2 + 0.006)
+      group.add(pinBottom)
 
       const imageMaterial = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -320,12 +359,6 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       group.add(labelPlane)
       posterMeshes.push(labelPlane)
 
-      const backing = new THREE.Mesh(
-        new THREE.PlaneGeometry(posterWidth + 0.035, posterHeight + 0.035),
-        makeMaterial(PALETTE.parchment, 0.8, 0),
-      )
-      backing.position.z = 0.075
-      group.add(backing)
 
       scene.add(group)
       posterGroups.push(group)
@@ -627,7 +660,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
         if (object.isLight) object.shadow?.map?.dispose()
       })
       posterGeometry.dispose()
-      frameGeometry.dispose()
+      frameSideGeometry.dispose()
+      frameEdgeGeometry.dispose()
       wallGeometry.dispose()
       renderer.dispose()
       renderer.domElement.remove()

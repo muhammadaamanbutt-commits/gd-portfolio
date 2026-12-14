@@ -3,7 +3,7 @@
   z-index: 1;
   height: 280vh;
   height: 280svh;
-  background: #efe6de;
+  background: #cfc7be;
   color: #12060a;
 }
 .hallway-preview__stage {
@@ -14,7 +14,7 @@
   min-height: 24rem;
   overflow: hidden;
   isolation: isolate;
-  background: #efe6de;
+  background: #cfc7be;
 }
 .hallway-preview__heading {
   position: absolute;
@@ -43,7 +43,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  background: #efe6de;
+  background: #cfc7be;
   overflow: hidden;
 }
 .hallway-canvas {
@@ -119,6 +119,12 @@
 .hallway-project-button[aria-pressed="true"] span {
   color: #ffb18e;
 }
+.hallway-project-button:focus-visible,
+.hallway-reset-button:focus-visible {
+  outline: 2px solid #5c0e16;
+  outline-offset: 4px;
+  box-shadow: 0 0 0 2px rgba(243, 226, 184, .9);
+}
 .hallway-reset-button {
   background: rgba(239, 230, 222, .94);
 }
@@ -166,7 +172,7 @@
   gap: 2rem;
   padding: clamp(2.5rem, 6vw, 5rem) var(--gutter, 4vw);
   color: #12060a;
-  background: #efe6de;
+  background: #cfc7be;
   border-block: 1px solid rgba(92, 14, 22, .16);
 }
 .hallway-2d__intro { max-width: 38rem; }
