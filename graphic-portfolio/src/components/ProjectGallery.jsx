@@ -40,14 +40,12 @@ export default function ProjectGallery() {
     <section className="gallery" id="work" aria-labelledby="work-title" tabIndex="-1">
       <h2 id="work-title" className="visually-hidden">Selected work</h2>
       <HallwayExperience onProjectSelect={openProject} onSceneReady={setSceneNavigation} />
-      {projects.map(project => (
-        <div className="project-card-entry" key={project.id}>
+      {projects.map((project, index) => (
+        <div
+          className={`project-card-entry${index === projects.length - 1 ? ' project-card-entry--last' : ''}`}
+          key={project.id}
+        >
           <ProjectCard project={project} />
-          <div className="project-card-entry__action">
-            <button className="project-card__details" type="button" onClick={() => openProject(project.id)}>
-              Explore project <span aria-hidden="true">↗</span>
-            </button>
-          </div>
         </div>
       ))}
       <ProjectDetailDrawer

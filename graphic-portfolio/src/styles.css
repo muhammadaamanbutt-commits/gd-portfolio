@@ -511,6 +511,9 @@
     .gallery {
       position: relative;
       z-index: 2;
+      /* Contain children's margins so the last card's bottom margin cannot
+         collapse out of the gallery and expose the fixed hero behind it. */
+      display: flow-root;
       background: var(--void);
       box-shadow: 0 -1.5rem 4rem rgba(0, 0, 0, .3);
     }
@@ -659,7 +662,7 @@
       z-index: 2;
       background: var(--void-2);
       border-block-start: 1px solid var(--line);
-      padding-block: clamp(3.5rem, 8vw, 7rem) max(2.5rem, env(safe-area-inset-bottom, 0px));
+      padding-block: clamp(2.5rem, 5vw, 4rem) max(2.5rem, env(safe-area-inset-bottom, 0px));
     }
 
     .footer-heading {
@@ -1376,8 +1379,10 @@
 }
 
 /* Let the final project card finish close to the contact section instead of
-   retaining a full-viewport minimum height and oversized bottom padding. */
-.project-card-entry:last-of-type .poster-layout {
+   retaining a full-viewport minimum height and oversized bottom spacing.
+   Targeted with a class (not :last-of-type) so it keeps working while the
+   project drawer, another <div>, is mounted next to the cards. */
+.project-card-entry--last .poster-layout {
   min-block-size: auto;
-  padding-block: clamp(2.25rem, 4vw, 4rem);
+  padding-block: clamp(2.25rem, 4vw, 4rem) clamp(1.5rem, 3vw, 2.5rem);
 }
