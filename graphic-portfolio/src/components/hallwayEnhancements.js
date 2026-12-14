@@ -5,17 +5,26 @@ import * as THREE from 'three'
  * scene: every object is added to its own group under `hallway`, and
  * `dispose()` removes it all again.
  *
- *  - soft plaster wall texture + faint crown / base shading
- *  - slim wall sconces with a light warm wash
- *  - ceiling downlights
- *  - drifting dust motes in the light (one Points draw call)
+ *  - soft plaster wall texture + faint maroon-tinted crown / base shading
+ *  - slim parchment wall sconces with a dark red light wash
+ *  - dark red ceiling downlights
+ *  - drifting dark-red dust motes in the light (one Points draw call)
  *  - "Back to start" button on the end wall
- *  - gentle mouse parallax
+ *  - very gentle mouse parallax
  *  - nav pill + hint text that follow the poster you are standing at
  *
+ * Colours come from the site palette: ash, parchment, maroon, crimson/red.
  * Everything is unlit or reuses the lights already in the scene, so no extra
  * lights, shadow maps or render passes are added.
  */
+
+const LIGHT_RED = 0x8a0f1c    // lamp tips + downlight cores (dark red)
+const GLOW_RED = 0x5c0e16     // additive halos and washes (the site's maroon)
+
+// Mouse sway. Lower = calmer. Set PARALLAX_X / PARALLAX_Y to 0 to turn it off.
+const PARALLAX_X = 0.45
+const PARALLAX_Y = 0.2
+const PARALLAX_EASE = 0.04
 
 const HINTS = {
   start: 'SCROLL TO EXPLORE ↓',
@@ -95,7 +104,7 @@ export function addHallwayEnhancements({
     wallMaterial.needsUpdate = true
   }
 
-  /* ---------- 2. faint crown shadow + base shading along both walls ---------- */
+  /* ---------- 2. maroon crown shadow + base shading along both walls ---------- */
   {
     const gradient = stops => {
       const { canvas, ctx } = makeCanvas(4, 128)
@@ -109,8 +118,8 @@ export function addHallwayEnhancements({
       map, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     }))
-    const crown = shadeMaterial(gradient([[0, 'rgba(92,80,72,0.14)'], [0.45, 'rgba(92,80,72,0.04)'], [1, 'rgba(92,80,72,0)']]))
-    const base = shadeMaterial(gradient([[0, 'rgba(92,80,72,0)'], [1, 'rgba(92,80,72,0.07)']]))
+    const crown = shadeMaterial(gradient([[0, 'rgba(60,10,16,0.22)'], [0.45, 'rgba(60,10,16,0.07)'], [1, 'rgba(60,10,16,0)']]))
+    const base = shadeMaterial(gradient([[0, 'rgba(60,10,16,0)'], [1, 'rgba(60,10,16,0.12)']]))
     const crownGeo = geo(new THREE.PlaneGeometry(L, 1.1))
     const baseGeo = geo(new THREE.PlaneGeometry(L, 2.2))
     sides.forEach(side => {
@@ -125,20 +134,20 @@ export function addHallwayEnhancements({
     })
   }
 
-  /* ---------- 3. ceiling downlights (two instanced draw calls) ---------- */
+  /* ---------- 3. dark red ceiling downlights (two instanced draw calls) ---------- */
   {
     const zs = []
     for (let z = -6; z > -L + 12; z -= 8) zs.push(z)
     const count = zs.length * 2
     const dots = new THREE.InstancedMesh(
       geo(new THREE.CircleGeometry(0.075, 20)),
-      mat(new THREE.MeshBasicMaterial({ color: 0xfffaf0, toneMapped: false })),
+      mat(new THREE.MeshBasicMaterial({ color: LIGHT_RED, toneMapped: false })),
       count,
     )
     const halos = new THREE.InstancedMesh(
       geo(new THREE.PlaneGeometry(1, 1)),
       mat(new THREE.MeshBasicMaterial({
-        map: glowTexture, color: 0xfff1da, transparent: true, opacity: 0.38,
+        map: glowTexture, color: GLOW_RED, transparent: true, opacity: 0.6,
         blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
       })),
       count,
@@ -166,12 +175,12 @@ export function addHallwayEnhancements({
     track(geometries, halos)
   }
 
-  /* ---------- 4. slim wall sconces with a soft warm wash ---------- */
+  /* ---------- 4. parchment sconces with a dark red light wash ---------- */
   {
-    const lampMaterial = mat(new THREE.MeshStandardMaterial({ color: 0xe9e1d3, roughness: 0.5, metalness: 0.1 }))
-    const tipMaterial = mat(new THREE.MeshBasicMaterial({ color: 0xfffaf0, toneMapped: false }))
+    const lampMaterial = mat(new THREE.MeshStandardMaterial({ color: 0xe6d8b4, roughness: 0.5, metalness: 0.05 }))
+    const tipMaterial = mat(new THREE.MeshBasicMaterial({ color: LIGHT_RED, toneMapped: false }))
     const washMaterial = mat(new THREE.MeshBasicMaterial({
-      map: glowTexture, color: 0xfff0d8, transparent: true, opacity: 0.4,
+      map: glowTexture, color: GLOW_RED, transparent: true, opacity: 0.5,
       blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
     }))
     const lampGeo = geo(new THREE.BoxGeometry(0.26, 0.62, 0.1))
@@ -215,7 +224,7 @@ export function addHallwayEnhancements({
     const attribute = new THREE.BufferAttribute(positions, 3)
     geometry.setAttribute('position', attribute)
     const material = mat(new THREE.PointsMaterial({
-      map: glowTexture, color: 0xfff3dc, size: 0.3, transparent: true, opacity: 0.32,
+      map: glowTexture, color: GLOW_RED, size: 0.3, transparent: true, opacity: 0.4,
       blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true,
     }))
     const motes = new THREE.Points(geometry, material)
@@ -332,9 +341,9 @@ export function addHallwayEnhancements({
   const update = () => {
     const targetX = useParallax && !isFocused() ? mx : 0
     const targetY = useParallax && !isFocused() ? my : 0
-    px += (targetX - px) * 0.06
-    py += (targetY - py) * 0.06
-    aim.set(lookTarget.x + px * 1.1, lookTarget.y - py * 0.45, lookTarget.z)
+    px += (targetX - px) * PARALLAX_EASE
+    py += (targetY - py) * PARALLAX_EASE
+    aim.set(lookTarget.x + px * PARALLAX_X, lookTarget.y - py * PARALLAX_Y, lookTarget.z)
     if (!reduceMotion) animateDust(performance.now())
     syncNav()
   }

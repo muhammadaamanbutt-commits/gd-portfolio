@@ -12,23 +12,36 @@ const POSTERS = [
   { id: 'ferro-coffee', title: 'Ferro Coffee', image: '/assets/3.png', side: 'left', z: -55 },
 ]
 
+// Everything here comes from the site's own palette: ash, parchment, maroon, crimson.
 const PALETTE = {
   ash: 0xcfc7be,
   parchment: 0xf3e2b8,
   maroon: 0x5c0e16,
   crimson: 0xc81e2c,
-  ember: 0xff6a3d,
-  // Light, quiet architecture tones derived from the site's ash + parchment.
-  wall: 0xdad3ca,
-  floor: 0xd8cfc5,
-  ceiling: 0xe9e2d9,
-  trim: 0xd6c9b0,
+  ember: 0x8a0f1c,       // poster hover glow (dark red)
+  // Architecture sits at or just below the site's ash so the hall is not glaring white.
+  wall: 0xbfb6ab,
+  floor: 0xb2a89d,
+  ceiling: 0xcfc6bb,
+  trim: 0xcdbf9f,        // muted parchment trim
+  reveal: 0xa89e93,      // deeper ash for rails and joints
+  endWall: 0xd9d0c5,
+  portal: 0xe0d5bb,
+  // Dark red lighting.
+  lightRed: 0x8a0f1c,
+  glowRed: 0x5c0e16,
 }
 
+// Overall brightness of the hall. Lower = darker and less white.
+const EXPOSURE = 0.92
+const FILL_LIGHT = 1.3
+const KEY_LIGHT = 0.9
+
 // How the camera leans toward a poster's wall as you walk past it.
-const POSTER_DRIFT = 1.5        // sideways shift toward the wall (world units)
-const POSTER_LOOK = 2.4         // extra sideways aim so the poster stays in view
-const POSTER_REACH = 12         // how far before/after a poster the lean applies
+// Smaller values = calmer scrolling.
+const POSTER_DRIFT = 0.7        // sideways shift toward the wall (world units)
+const POSTER_LOOK = 1.1         // extra sideways aim so the poster stays in view
+const POSTER_REACH = 16         // how far before/after a poster the lean applies (larger = gentler)
 
 function makeMaterial(color, roughness = 0.82, metalness = 0.02) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness })
@@ -71,7 +84,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     renderer.shadowMap.enabled = false
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.12
+    renderer.toneMappingExposure = EXPOSURE
     renderer.domElement.className = 'hallway-canvas'
     renderer.domElement.setAttribute('aria-label', 'Interactive three-dimensional hallway. Scroll to travel through the gallery, or select a project below.')
     renderer.domElement.setAttribute('role', 'img')
@@ -120,8 +133,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     // Subtle gallery architecture: continuous dado rails and evenly spaced
     // shallow pilasters add rhythm without competing with the project artwork.
-    const revealMaterial = makeMaterial(0xc4baae, 0.88, 0.015)
-    const brassMaterial = makeMaterial(PALETTE.trim, 0.55, 0.06)
+    const revealMaterial = makeMaterial(PALETTE.reveal, 0.88, 0.015)
+    const brassMaterial = makeMaterial(PALETTE.trim, 0.55, 0.04)
     const revealRailGeometry = new THREE.BoxGeometry(0.075, 0.055, hallwayLength - 2.2)
     const upperRailGeometry = new THREE.BoxGeometry(0.07, 0.035, hallwayLength - 2.2)
     const baseboardGeometry = new THREE.BoxGeometry(0.075, 0.14, hallwayLength - 2.2)
@@ -129,7 +142,8 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const pilasterInlayGeometry = new THREE.BoxGeometry(0.018, 4.55, 0.018)
     const ceilingRevealGeometry = new THREE.BoxGeometry(0.028, 0.025, hallwayLength - 2.2)
     const coveLightGeometry = new THREE.BoxGeometry(0.035, 0.012, hallwayLength - 3.2)
-    const coveLightMaterial = new THREE.MeshBasicMaterial({ color: 0xffe8df })
+    // Thin dark-red cove strips run the length of the ceiling edge.
+    const coveLightMaterial = new THREE.MeshBasicMaterial({ color: PALETTE.lightRed, toneMapped: false })
 
     ;[-1, 1].forEach(side => {
       const ceilingReveal = new THREE.Mesh(ceilingRevealGeometry, brassMaterial)
@@ -165,7 +179,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     // Fine vertical shadow joints break up the long plaster runs between bays.
     const wallJointGeometry = new THREE.BoxGeometry(0.025, 3.95, 0.035)
-    const wallJointMaterial = makeMaterial(0xc4baae, 0.96, 0)
+    const wallJointMaterial = makeMaterial(PALETTE.reveal, 0.96, 0)
     ;[-1, 1].forEach(side => {
       ;[-10, -30, -50, -70].forEach(z => {
         const joint = new THREE.Mesh(wallJointGeometry, wallJointMaterial)
@@ -174,32 +188,34 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       })
     })
 
-    // A soft radial wash gives the destination wall a gentle sense of depth.
+    // A neutral radial glow texture. Each light tints it with its own colour,
+    // so the same texture serves the red washes, halos, floor pools and dust.
     const glowCanvas = document.createElement('canvas')
     glowCanvas.width = 512
     glowCanvas.height = 512
     const glowContext = glowCanvas.getContext('2d')
     const radialGlow = glowContext.createRadialGradient(256, 256, 24, 256, 256, 250)
-    radialGlow.addColorStop(0, 'rgba(255, 224, 197, 0.72)')
-    radialGlow.addColorStop(0.55, 'rgba(255, 224, 197, 0.22)')
-    radialGlow.addColorStop(1, 'rgba(255, 224, 197, 0)')
+    radialGlow.addColorStop(0, 'rgba(255, 255, 255, 0.72)')
+    radialGlow.addColorStop(0.55, 'rgba(255, 255, 255, 0.22)')
+    radialGlow.addColorStop(1, 'rgba(255, 255, 255, 0)')
     glowContext.fillStyle = radialGlow
     glowContext.fillRect(0, 0, 512, 512)
     const glowTexture = new THREE.CanvasTexture(glowCanvas)
-    const glowMaterial = new THREE.MeshBasicMaterial({ map: glowTexture, transparent: true, depthWrite: false, toneMapped: false })
+    // A soft dusty-red wash gives the destination wall a gentle sense of depth.
+    const glowMaterial = new THREE.MeshBasicMaterial({ map: glowTexture, color: 0xc79a98, transparent: true, depthWrite: false, toneMapped: false })
     posterMaterials.push(glowMaterial)
     const portalHalo = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 5.2), glowMaterial)
     portalHalo.position.set(0, 0.08, -hallwayLength + 5.31)
     hallway.add(portalHalo)
 
-    // Soft, diffuse pools of warm light sit on the floor beneath each artwork.
+    // Soft, diffuse pools of dark red light sit on the floor beneath each artwork.
     // They are transparent overlays rather than shadow maps, keeping the scene
     // atmospheric without adding a costly real-time shadow pass.
     const floorGlowMaterial = new THREE.MeshBasicMaterial({
       map: glowTexture,
-      color: 0xffe2cf,
+      color: PALETTE.glowRed,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.24,
       depthWrite: false,
       toneMapped: false,
       side: THREE.DoubleSide,
@@ -212,18 +228,18 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       hallway.add(pool)
     })
 
-    // A quiet destination at the end of the corridor: a warm plaster portal,
+    // A quiet destination at the end of the corridor: a plaster portal,
     // restrained reveal and a typographic signature.
     const endWall = new THREE.Mesh(
       new THREE.PlaneGeometry(hallwayWidth, hallwayHeight),
-      makeMaterial(0xf2ece5, 0.96, 0),
+      makeMaterial(PALETTE.endWall, 0.96, 0),
     )
     endWall.position.set(0, 0, -hallwayLength + 5.15)
     hallway.add(endWall)
 
     const portalBacking = new THREE.Mesh(
       new THREE.PlaneGeometry(6.8, 4.95),
-      makeMaterial(0xede8d5, 0.94, 0),
+      makeMaterial(PALETTE.portal, 0.94, 0),
     )
     portalBacking.position.set(0, 0.08, -hallwayLength + 5.28)
     hallway.add(portalBacking)
@@ -247,7 +263,7 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     hallway.add(portalOuter)
 
     // A second, finer inset line makes the portal read as a crafted niche.
-    const innerFrameMaterial = makeMaterial(0xc4baae, 0.68, 0.08)
+    const innerFrameMaterial = makeMaterial(PALETTE.reveal, 0.68, 0.08)
     const innerSideGeometry = new THREE.BoxGeometry(0.035, 4.72, 0.075)
     const innerEdgeGeometry = new THREE.BoxGeometry(6.12, 0.035, 0.075)
     ;[-3.02, 3.02].forEach(x => {
@@ -278,9 +294,9 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     signatureContext.font = '600 34px Arial, sans-serif'
     signatureContext.letterSpacing = '8px'
     signatureContext.fillText('THANK YOU FOR VISITING', 512, 365)
-signatureContext.fillStyle = '#d93829'
-signatureContext.font = '700 26px Arial, sans-serif'
-signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
+    signatureContext.fillStyle = '#d93829'
+    signatureContext.font = '700 26px Arial, sans-serif'
+    signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     const signatureTexture = new THREE.CanvasTexture(signatureCanvas)
     signatureTexture.colorSpace = THREE.SRGBColorSpace
     const signatureMaterial = new THREE.MeshBasicMaterial({
@@ -296,12 +312,13 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
 
     scene.add(hallway)
 
-    const ambient = new THREE.HemisphereLight(0xfff3e9, 0xb99a8c, 1.8)
+    // Neutral ash fill light (no brown bounce), plus a soft dark-red glow at the far end.
+    const ambient = new THREE.HemisphereLight(0xf3eee8, PALETTE.ash, FILL_LIGHT)
     scene.add(ambient)
-    const keyLight = new THREE.DirectionalLight(0xffe9dc, 1.15)
+    const keyLight = new THREE.DirectionalLight(0xfff4ea, KEY_LIGHT)
     keyLight.position.set(-2, 5.5, 3)
     scene.add(keyLight)
-    const portalGlow = new THREE.PointLight(0xffdfc9, 4.2, 17, 2)
+    const portalGlow = new THREE.PointLight(PALETTE.glowRed, 5, 17, 2)
     portalGlow.position.set(0, 1.35, -69)
     scene.add(portalGlow)
 
@@ -329,16 +346,15 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       })
     })
 
-    // Recessed warm ceiling luminaires mark each exhibition bay. The slim
-    // housings and diffused ivory lenses add a gallery-grade light cue
-    // without introducing a new color or competing with the poster artwork.
+    // Recessed ceiling luminaires mark each exhibition bay. Slim parchment
+    // housings and dark-red glowing lenses echo the cove strips and downlights.
     const fixtureHousingGeometry = new THREE.BoxGeometry(1.35, 0.055, 0.42)
     const fixtureLensGeometry = new THREE.BoxGeometry(1.17, 0.018, 0.29)
-    const fixtureHousingMaterial = makeMaterial(PALETTE.trim, 0.5, 0.08)
+    const fixtureHousingMaterial = makeMaterial(PALETTE.trim, 0.5, 0.05)
     const fixtureLensMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffeee5,
-      emissive: 0xffd7c2,
-      emissiveIntensity: 0.42,
+      color: 0xb98a8a,
+      emissive: PALETTE.lightRed,
+      emissiveIntensity: 0.9,
       roughness: 0.48,
       metalness: 0.04,
     })
@@ -423,7 +439,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       labelContext.textBaseline = 'middle'
       labelContext.fillText(`0${index + 1}  /  ${poster.title.toUpperCase()}`, 42, 75)
       labelContext.textAlign = 'right'
-      labelContext.fillStyle = '#9b5c38'
+      labelContext.fillStyle = '#c81e2c'
       labelContext.font = '700 30px Arial, sans-serif'
       labelContext.fillText('VIEW PROJECT  ↗', 982, 75)
       const labelTexture = new THREE.CanvasTexture(labelCanvas)
@@ -456,7 +472,8 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
         }
       })
 
-      const spot = new THREE.SpotLight(0xfff5e8, 42, 15, Math.PI / 5.5, 0.58, 1.4)
+      // Poster spotlights stay neutral white so the artwork keeps its true colours.
+      const spot = new THREE.SpotLight(0xfff8f2, 42, 15, Math.PI / 5.5, 0.58, 1.4)
       spot.position.set(isLeft ? -1.8 : 1.8, 2.72, poster.z + 1.9)
       spot.target = group
       scene.add(spot, spot.target)
@@ -464,16 +481,15 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
     })
 
     // Small numbered wayfinding plaques sit just before each project bay.
-    // Their warm cream face and terracotta index echo the HUD without adding
-    // another competing color or interrupting the long wall surfaces.
+    // Their parchment face, maroon border and red index echo the HUD.
     POSTERS.forEach((poster, index) => {
       const plaqueCanvas = document.createElement('canvas')
       plaqueCanvas.width = 768
       plaqueCanvas.height = 240
       const ctx = plaqueCanvas.getContext('2d')
-      ctx.fillStyle = '#e4dfca'
+      ctx.fillStyle = '#f3e2b8'
       ctx.fillRect(0, 0, 768, 240)
-      ctx.strokeStyle = '#c9bda8'
+      ctx.strokeStyle = '#5c0e16'
       ctx.lineWidth = 5
       ctx.strokeRect(8, 8, 752, 224)
       ctx.fillStyle = '#d93829'
@@ -498,8 +514,8 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
       hallway.add(plaque)
     })
 
-    // Additive features from hallwayEnhancements.js: soft plaster, slim sconces,
-    // ceiling downlights, drifting dust, a "Back to start" button, mouse parallax,
+    // Additive features from hallwayEnhancements.js: soft plaster, dark red sconces
+    // and downlights, drifting dust, a "Back to start" button, mouse parallax,
     // and nav pills that follow the poster you are at. enhancements.dispose()
     // removes it all.
     const enhancements = addHallwayEnhancements({
@@ -550,7 +566,7 @@ signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
         gsap.to(activePoster.scale, { x: 1.025, y: 1.025, z: 1.025, duration: 0.38, ease: 'power2.out', overwrite: true })
         if (nextIndex >= 0) {
           frameMaterials[nextIndex].emissive.setHex(PALETTE.ember)
-          gsap.to(frameMaterials[nextIndex], { emissiveIntensity: 0.2, duration: 0.38, ease: 'power2.out', overwrite: true })
+          gsap.to(frameMaterials[nextIndex], { emissiveIntensity: 0.35, duration: 0.38, ease: 'power2.out', overwrite: true })
           if (spotLights[nextIndex]) gsap.to(spotLights[nextIndex], { intensity: 54, duration: 0.38, overwrite: true })
         }
       }
