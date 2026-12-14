@@ -319,8 +319,13 @@
       block-size: calc(var(--hero-height) - var(--header-height) + 4rem);
       aspect-ratio: 607 / 1331;
       max-inline-size: 44%;
-      -webkit-mask-image: linear-gradient(to bottom, #000 67%, transparent 98%);
-      mask-image: linear-gradient(to bottom, #000 67%, transparent 98%);
+      /* Bottom fade + soft left-edge fade so the photo's backdrop blends into the hero. */
+      -webkit-mask-image: linear-gradient(to bottom, #000 67%, transparent 98%),
+        linear-gradient(to right, transparent 0, #000 8%);
+      mask-image: linear-gradient(to bottom, #000 67%, transparent 98%),
+        linear-gradient(to right, transparent 0, #000 8%);
+      -webkit-mask-composite: source-in;
+      mask-composite: intersect;
       overflow: hidden;
     }
 
@@ -1052,8 +1057,10 @@
         max-inline-size: 90%;
         block-size: auto;
         aspect-ratio: 607 / 1331;
-        -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 90%);
-        mask-image: linear-gradient(to bottom, #000 50%, transparent 90%);
+        -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 90%),
+          linear-gradient(to right, transparent 0, #000 8%);
+        mask-image: linear-gradient(to bottom, #000 50%, transparent 90%),
+          linear-gradient(to right, transparent 0, #000 8%);
       }
 
       .hero-bg .halo {
