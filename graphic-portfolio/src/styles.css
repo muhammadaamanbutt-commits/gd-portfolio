@@ -289,7 +289,12 @@
       /* Emergency overflow for extreme zoom/very short screens: no lost content. */
       overflow-x: hidden;
       overflow-y: auto;
-      scrollbar-width: thin;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .hero::-webkit-scrollbar {
+      display: none;
     }
 
     .hero-bg {
