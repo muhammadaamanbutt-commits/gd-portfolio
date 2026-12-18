@@ -53,6 +53,14 @@ const HINTS = {
   end: 'END OF THE HALL · BACK TO START ↑',
 }
 
+const TOUCH_HINTS = {
+  start: 'SWIPE UP TO EXPLORE ↓',
+  travel: 'KEEP GOING ↓',
+  near: 'TAP THE FRAMED WORK',
+  focused: 'TAP RETURN TO LEAVE',
+  end: 'END OF THE HALL · BACK TO START ↑',
+}
+
 export function addHallwayEnhancements({
   renderer,
   camera,
@@ -67,8 +75,14 @@ export function addHallwayEnhancements({
   getBounds,
   prefersReducedMotion,
   isFinePointer,
+  tier = 'high',
+  touch = false,
 }) {
   const { width: W, height: H, length: L, centerZ } = dims
+  const hints = touch ? TOUCH_HINTS : HINTS
+  const lowTier = tier === 'low'
+  const liteTargets = [] // objects the governor hides when the device is struggling
+  const mediumTier = tier === 'medium'
   const half = W / 2
   const root = new Group()
   root.name = 'hallway-enhancements'
@@ -203,7 +217,8 @@ export function addHallwayEnhancements({
     }
     dots.frustumCulled = false
     halos.frustumCulled = false
-    root.add(dots, halos)
+    root.add(dots)
+    if (!lowTier) { root.add(halos); liteTargets.push(halos) } // additive halos are large-overdraw: off on low
     track(geometries, dots)
     track(geometries, halos)
   }
@@ -253,7 +268,8 @@ export function addHallwayEnhancements({
     washes.frustumCulled = false
     lamps.frustumCulled = false
     tips.frustumCulled = false
-    root.add(washes, lamps, tips)
+    root.add(lamps, tips)
+    if (!lowTier) { root.add(washes); liteTargets.push(washes) } // additive sconce washes: off on low
     track(geometries, washes)
     track(geometries, lamps)
     track(geometries, tips)
@@ -262,7 +278,7 @@ export function addHallwayEnhancements({
   /* ---------- 5. drifting dust motes (GPU vertex animation; zero per-frame CPU loop/upload) ---------- */
   const dustUniforms = { uTime: { value: 0 } }
   {
-    const count = 110
+    const count = lowTier ? 0 : mediumTier ? 60 : 110
     const positions = new Float32Array(count * 3)
     const phase = new Float32Array(count)
     for (let i = 0; i < count; i += 1) {
@@ -290,7 +306,7 @@ export function addHallwayEnhancements({
     }
     const motes = new Points(geometry, material)
     motes.frustumCulled = false
-    root.add(motes)
+    if (count > 0) { root.add(motes); liteTargets.push(motes) }
   }
 
   /* ---------- 6. parallax + poster-aware nav ---------- */
@@ -336,7 +352,7 @@ export function addHallwayEnhancements({
     const state = focused ? 'focused' : near >= 0 ? 'near' : z < -(L - 17) ? 'end' : z < -1 ? 'travel' : 'start'
     if (state !== lastState && hint) {
       lastState = state
-      hint.textContent = HINTS[state]
+      hint.textContent = hints[state]
     }
   }
 
@@ -354,7 +370,7 @@ export function addHallwayEnhancements({
   const dispose = () => {
     window.removeEventListener('pointermove', onWindowPointer)
     for (let i = 0; i < buttons.length; i += 1) buttons[i].removeAttribute('data-near')
-    if (hint) hint.textContent = HINTS.start
+    if (hint) hint.textContent = hints.start
     hallway.remove(root)
     wallMaterial.map = null
     wallMaterial.needsUpdate = true
@@ -363,5 +379,7 @@ export function addHallwayEnhancements({
     for (let i = 0; i < textures.length; i += 1) textures[i].dispose()
   }
 
-  return { aim, update, dispose }
+  const setLite = () => { for (let i = 0; i < liteTargets.length; i += 1) liteTargets[i].visible = false }
+
+  return { aim, update, dispose, setLite }
 }

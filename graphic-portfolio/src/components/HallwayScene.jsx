@@ -8,6 +8,7 @@ import {
   Color,
   DataTexture,
   DirectionalLight,
+  DoubleSide,
   Euler,
   Fog,
   FrontSide,
@@ -33,6 +34,7 @@ import {
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { addHallwayEnhancements } from './hallwayEnhancements'
+import { createFrameGovernor } from './hallwayGovernor.js'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -193,7 +195,11 @@ function makeSlicedPlaneGeometry(width, height, uvRect) {
   return geometry
 }
 
-const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady }) {
+const HallwayScene = memo(function HallwayScene({ profile, onProjectSelect, onSceneReady, onFallback }) {
+  const touch = Boolean(profile?.touch)
+  // Tier and touch are read once when the effect runs; the parent remounts via key={tier} if the tier changes.
+  const profileRef = useRef({ touch, tier: profile?.tier ?? 'high' })
+  const onFallbackRef = useRef(onFallback)
   const sectionRef = useRef(null)
   const mountRef = useRef(null)
   const actionsRef = useRef(null)
@@ -207,12 +213,14 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
   useEffect(() => {
     onProjectSelectRef.current = onProjectSelect
     onSceneReadyRef.current = onSceneReady
-  }, [onProjectSelect, onSceneReady])
+    onFallbackRef.current = onFallback
+  }, [onProjectSelect, onSceneReady, onFallback])
 
   useEffect(() => {
     const mount = mountRef.current
     const section = sectionRef.current
     if (!mount || !section) return undefined
+    const { touch: isTouch, tier: qTier } = profileRef.current
 
     let renderer
     try {
@@ -237,24 +245,45 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     const updateCameraFOV = () => {
       const aspect = camera.aspect
       let fov = 58
-      if (aspect < 1.35) fov = Math.min(72, Math.max(58, 58 + (1.35 - aspect) * 20))
+      if (aspect < 1) {
+        const hFov = (62 * Math.PI) / 180
+        const vFov = (2 * Math.atan(Math.tan(hFov / 2) / aspect) * 180) / Math.PI
+        fov = Math.min(82, Math.max(72, vFov))
+      } else if (aspect < 1.35) fov = Math.min(72, Math.max(58, 58 + (1.35 - aspect) * 20))
       else if (aspect > 2.1) fov = 54 - Math.min(1, (aspect - 2.1) / 0.6) * 2
       if (Math.abs(camera.fov - fov) > 0.01) camera.fov = fov
     }
     camera.position.set(0, 0, 0)
     const lookTarget = new Vector3(0, 0, -12)
 
-    const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
+    const anisoCap = qTier === 'low' ? 1 : qTier === 'medium' ? 2 : 4
+    const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), anisoCap)
     const lowPowerDevice = (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4)
-    renderer.setPixelRatio(lowPowerDevice ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
+    const dprCap = qTier === 'low' ? 1 : qTier === 'medium' ? 1.25 : 1.5
+    renderer.setPixelRatio(qTier === 'high' && lowPowerDevice ? 1 : Math.min(window.devicePixelRatio || 1, dprCap))
     renderer.shadowMap.enabled = false
     renderer.outputColorSpace = SRGBColorSpace
     renderer.toneMapping = ACESFilmicToneMapping
     renderer.toneMappingExposure = EXPOSURE
     renderer.domElement.className = 'hallway-canvas'
-    renderer.domElement.setAttribute('aria-label', 'Interactive three-dimensional hallway. Scroll to travel through the gallery, or select a project below.')
+    renderer.domElement.setAttribute('aria-label', isTouch
+      ? 'Interactive three-dimensional hallway. Swipe to travel through the gallery, or select a project below.'
+      : 'Interactive three-dimensional hallway. Scroll to travel through the gallery, or select a project below.')
     renderer.domElement.setAttribute('role', 'img')
     mount.appendChild(renderer.domElement)
+
+    // Touch browsers drop WebGL contexts when a tab is backgrounded. Allow a moment to restore, otherwise show the 2D list.
+    let lostTimer = 0
+    const onContextLost = event => {
+      event.preventDefault()
+      window.clearTimeout(lostTimer)
+      lostTimer = window.setTimeout(() => onFallbackRef.current?.('context-lost'), 3000)
+    }
+    const onContextRestored = () => window.clearTimeout(lostTimer)
+    if (isTouch) {
+      renderer.domElement.addEventListener('webglcontextlost', onContextLost)
+      renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
+    }
 
     // Track disposable resources cleanly in dedicated lists (prevents leaks & redundant disposal).
     const trackedGeometries = []
@@ -540,7 +569,8 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     keyLight.position.set(-2, 5.5, 3)
     const portalGlow = new PointLight(PALETTE.glowRed, 5, 17, 2)
     portalGlow.position.set(0, 1.35, -69)
-    scene.add(ambient, keyLight, portalGlow)
+    scene.add(ambient, keyLight)
+    if (qTier === 'high') scene.add(portalGlow) // medium and low drop the point light
 
     // Share one merged frame geometry and one merged pinstripe geometry across all 3 posters (24 -> 6 meshes).
     const posterGeometry = trackGeo(new PlaneGeometry(posterWidth, posterHeight))
@@ -667,13 +697,16 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       const pinstripeMesh = new Mesh(sharedPinstripeGeometry, brassMaterial)
       group.add(frameMesh, pinstripeMesh)
 
-      const imageMaterial = trackMat(new MeshStandardMaterial({
-        color: 0xffffff,
-        map: placeholderTexture,
-        roughness: 0.72,
-        metalness: 0,
-        side: FrontSide,
-      }))
+      // Low tier has no spot lights, so posters use an unlit material with a colour multiplier (tune against desktop).
+      const imageMaterial = trackMat(qTier === 'low'
+        ? new MeshBasicMaterial({ color: 0xf0ece6, map: placeholderTexture, side: FrontSide })
+        : new MeshStandardMaterial({
+          color: 0xffffff,
+          map: placeholderTexture,
+          roughness: 0.72,
+          metalness: 0,
+          side: FrontSide,
+        }))
       const imagePlane = new Mesh(posterGeometry, imageMaterial)
       imagePlane.position.z = 0.091
       imagePlane.userData.projectId = poster.id
@@ -692,6 +725,20 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       group.add(labelPlane)
       posterMeshes.push(labelPlane)
 
+      // Touch only: an invisible, larger hit area (frame + label + margin) so taps near the edge still register.
+      // Raycaster does not check material.visible, so this mesh is hit-tested but never drawn.
+      if (isTouch) {
+        const hitMesh = new Mesh(
+          trackGeo(new PlaneGeometry(3.7, 5.4)),
+          trackMat(new MeshBasicMaterial({ visible: false, side: DoubleSide })),
+        )
+        hitMesh.position.set(0, -0.25, 0.12)
+        hitMesh.userData.projectId = poster.id
+        hitMesh.userData.posterIndex = index
+        group.add(hitMesh)
+        posterMeshes.push(hitMesh)
+      }
+
       // Child transforms inside posterGroup are fixed relative to the group; only group.scale animates.
       group.updateMatrixWorld(true)
       frameMesh.matrixAutoUpdate = false
@@ -702,7 +749,9 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       scene.add(group)
       posterGroups.push(group)
 
-      textureLoader.load(poster.image, texture => {
+      // Low tier loads the lighter WebP from /assets/m/ and falls back to the original PNG if it is missing.
+      const mobileSrc = poster.image.replace('/assets/', '/assets/m/').replace('.png', '.webp')
+      const loadPoster = (src, canFallback) => textureLoader.load(src, texture => {
         if (disposed) {
           texture.dispose()
           return
@@ -714,20 +763,26 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
         // Refresh the canvas immediately if idle/offscreen so posters are already painted when scrolled into view.
         if (!framePending && !document.hidden) renderer.render(scene, camera)
       }, undefined, () => {
+        if (canFallback && !disposed) { loadPoster(poster.image, false); return }
         if (!disposed) {
           imageMaterial.map = null
           imageMaterial.color.set(index === 1 ? PALETTE.parchment : PALETTE.crimson)
           imageMaterial.needsUpdate = true
         }
       })
+      if (qTier === 'low') loadPoster(mobileSrc, true)
+      else loadPoster(poster.image, false)
 
-      const spot = new SpotLight(0xfff8f2, 42, 15, Math.PI / 5.5, 0.58, 1.4)
-      spot.position.set(isLeft ? -1.8 : 1.8, 2.72, poster.z + 1.9)
-      spot.target = group
-      spot.updateMatrixWorld(true)
-      spot.matrixAutoUpdate = false
-      scene.add(spot)
-      spotLights.push(spot)
+      // Low tier skips spot lights entirely (lights are fixed at build time to avoid shader recompiles).
+      if (qTier !== 'low') {
+        const spot = new SpotLight(0xfff8f2, 42, 15, Math.PI / 5.5, 0.58, 1.4)
+        spot.position.set(isLeft ? -1.8 : 1.8, 2.72, poster.z + 1.9)
+        spot.target = group
+        spot.updateMatrixWorld(true)
+        spot.matrixAutoUpdate = false
+        scene.add(spot)
+        spotLights.push(spot)
+      }
     })
 
     // Cache canvas bounding rect and invalidate only on resize or scroll (eliminates forced layouts in pointermove).
@@ -762,7 +817,9 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       isFocused: () => Boolean(focusedPoster),
       getBounds,
       prefersReducedMotion,
-      isFinePointer: true,
+      isFinePointer: !isTouch,
+      tier: qTier,
+      touch: isTouch,
     })
 
     // Freeze all static transforms across hallway + lights so Three.js skips ~85+ matrix recomputations every frame.
@@ -819,7 +876,8 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       const hHalf = vHalf * camera.aspect
       const apparentWidth = posterWidth * (baseDX / baseDist)
       const neededDist = Math.max((posterHeight / 2) / vHalf, (apparentWidth / 2) * 1.15 / hHalf)
-      const pullback = Math.min(2, Math.max(1, neededDist / baseDist))
+      const maxPullback = camera.aspect < 0.8 ? 3 : 2
+      const pullback = Math.min(maxPullback, Math.max(1, neededDist / baseDist))
       const maxCamX = hallwayWidth / 2 - 0.6
       const insideX = Math.max(-maxCamX, Math.min(maxCamX, group.position.x - sideSign * baseDX * pullback))
       const focusZ = poster.z + baseDZ * pullback
@@ -907,6 +965,37 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       return { left, top, width: right - left, height: bottom - top }
     }
 
+    // Dev only (?hallway-debug): prints each poster's screen rect as a percentage of the canvas at 5 scroll positions.
+    if (new URLSearchParams(window.location.search).has('hallway-debug')) {
+      window.__hallwayDebug = () => {
+        const previous = scrollPath.progress
+        const rows = []
+        ;[0, 0.25, 0.45, 0.75, 1].forEach(p => {
+          scrollPath.progress = p
+          applyScrollCamera()
+          camera.lookAt(lookTarget)
+          camera.updateMatrixWorld(true)
+          const bounds = getBounds()
+          POSTERS.forEach(poster => {
+            const r = getPosterScreenRect(poster.id)
+            if (!r) return
+            rows.push({
+              progress: p,
+              poster: poster.id,
+              widthPct: Math.round((r.width / bounds.width) * 100),
+              leftPct: Math.round(((r.left - bounds.left) / bounds.width) * 100),
+              rightPct: Math.round(((r.left + r.width - bounds.left) / bounds.width) * 100),
+            })
+          })
+        })
+        scrollPath.progress = previous
+        applyScrollCamera()
+        lastCamX = NaN // force the render loop to re-aim the camera
+        console.table(rows)
+        return rows
+      }
+    }
+
     const onClick = event => {
       if (!updateNdcFromClient(event.clientX, event.clientY)) return
       raycaster.setFromCamera(lastPointer, camera)
@@ -923,17 +1012,22 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     }
     const onScrollBounds = () => { boundsDirty = true }
 
-    renderer.domElement.addEventListener('pointermove', onPointerMove, { passive: true })
-    renderer.domElement.addEventListener('pointerleave', onPointerLeave, { passive: true })
+    // Touch has no hover: skip pointer listeners and the per-frame hover raycast (proximity highlight is used instead).
+    if (!isTouch) {
+      renderer.domElement.addEventListener('pointermove', onPointerMove, { passive: true })
+      renderer.domElement.addEventListener('pointerleave', onPointerLeave, { passive: true })
+    }
     renderer.domElement.addEventListener('click', onClick)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('scroll', onScrollBounds, { passive: true })
 
+    let driftScale = 1
     const resize = () => {
       const width = Math.max(1, mount.clientWidth)
       const height = Math.max(1, mount.clientHeight)
       camera.aspect = width / height
       updateCameraFOV()
+      driftScale = camera.aspect < 1 ? 1 + Math.min(1, Math.max(0, (1 - camera.aspect) / 0.4)) : 1
       camera.updateProjectionMatrix()
       renderer.setSize(width, height, false)
       boundsDirty = true
@@ -973,8 +1067,8 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
         if (dist < POSTER_REACH) {
           const t = 1 - dist / POSTER_REACH
           const weight = t * t * (3 - 2 * t)
-          x += item.side * weight * POSTER_DRIFT
-          look += item.side * weight * POSTER_LOOK
+          x += item.side * weight * POSTER_DRIFT * driftScale
+          look += item.side * weight * POSTER_LOOK * driftScale
         }
       }
       camera.position.set(x, 0, z)
@@ -986,7 +1080,7 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
         trigger: section,
         start: 'top top',
         end: 'bottom bottom',
-        scrub: prefersReducedMotion ? true : 0.85,
+        scrub: prefersReducedMotion ? true : qTier === 'low' ? 0.4 : qTier === 'medium' ? 0.5 : 0.85,
       },
       onUpdate: () => {
         const currentProgress = scrollPath.progress
@@ -1039,10 +1133,21 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     lastAimZ = enhancements.aim.z
     renderer.render(scene, camera)
 
+    const governor = qTier !== 'high'
+      ? createFrameGovernor({
+        onStep: level => {
+          if (level === 1) { renderer.setPixelRatio(1); resize() }
+          else if (level === 2) enhancements.setLite?.()
+          else onFallbackRef.current?.('slow-device')
+        },
+      })
+      : null
+
     const render = now => {
       framePending = false
       if (!isInView || document.hidden) return
 
+      governor?.sample(now)
       enhancements.update(now)
 
       const aim = enhancements.aim
@@ -1074,6 +1179,17 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
         }
       }
 
+      // Touch proximity highlight: light the poster the camera is standing at (replaces hover).
+      if (isTouch && (camChanged || aimChanged)) {
+        let nearIndex = -1
+        if (!focusedPoster) {
+          for (let i = 0; i < POSTER_CAMERA_DATA.length; i += 1) {
+            if (Math.abs(camera.position.z - POSTER_CAMERA_DATA[i].centerZ) < 4.5) nearIndex = i
+          }
+        }
+        setHover(nearIndex >= 0 ? { userData: { posterIndex: nearIndex } } : null)
+      }
+
       renderer.render(scene, camera)
       framePending = true
       animationFrame = window.requestAnimationFrame(render)
@@ -1087,8 +1203,10 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     }
     const visibilityObserver = new IntersectionObserver(entries => {
       isInView = entries[0]?.isIntersecting ?? false
-      if (isInView) wakeRender()
-      else {
+      if (isInView) {
+        if (!document.hidden) renderer.render(scene, camera)
+        wakeRender()
+      } else {
         window.cancelAnimationFrame(animationFrame)
         framePending = false
       }
@@ -1130,6 +1248,10 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave)
       renderer.domElement.removeEventListener('click', onClick)
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
+      window.clearTimeout(lostTimer)
+      delete window.__hallwayDebug
       resizeObserver.disconnect()
       window.clearTimeout(refreshTimer)
       enhancements.dispose()
@@ -1162,11 +1284,11 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
   }, [])
 
   return (
-    <section className="hallway-preview" ref={sectionRef} aria-label="Interactive three-dimensional portfolio gallery">
+    <section className={touch ? 'hallway-preview hallway-preview--touch' : 'hallway-preview'} ref={sectionRef} aria-label="Interactive three-dimensional portfolio gallery">
       <div className="hallway-preview__stage">
         <div className="hallway-preview__heading">
           <span className="hallway-preview__eyebrow">THE EXHIBITION · 01—03</span>
-          <p>Scroll to move through the gallery. Select a framed work to take a closer look.</p>
+          <p>{touch ? 'Swipe to move through the gallery. Tap a framed work to take a closer look.' : 'Scroll to move through the gallery. Select a framed work to take a closer look.'}</p>
         </div>
         <div className="hallway-scene" ref={mountRef} data-webgl="ready">
           <div className="hallway-scene__fallback">
@@ -1207,7 +1329,7 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
               Return to hallway <span aria-hidden="true">↗</span>
             </button>
           )}
-          <span className="hallway-preview__hint" aria-hidden="true">SCROLL TO EXPLORE ↓</span>
+          <span className="hallway-preview__hint" aria-hidden="true">{touch ? 'SWIPE UP TO EXPLORE ↓' : 'SCROLL TO EXPLORE ↓'}</span>
         </div>
       </div>
     </section>

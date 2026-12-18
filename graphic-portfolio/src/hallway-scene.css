@@ -405,3 +405,70 @@
 @media (prefers-reduced-motion: reduce) {
   .hallway-back-to-start { animation: none; }
 }
+
+/* Touch devices: longer scroll track so the hallway takes a comfortable number of swipes (plan Phase 3).
+   The Suspense/approach shell uses the same class, so there is no layout shift when the scene mounts. */
+.hallway-preview--touch { height: 320vh; height: 320svh; }
+@media (orientation: landscape) and (max-height: 35.999rem) {
+  .hallway-preview,
+  .hallway-preview--touch { height: max(300vh, 1500px); height: max(300svh, 1500px); }
+}
+
+/* PHASE 4: touch and landscape HUD (plan Phase 4). Scoped to touch or short landscape screens; desktop is unchanged. */
+
+/* 1. Landscape phones: a 24rem min-height is taller than a 375px viewport, so let the stage match the viewport. */
+@media (max-height: 35.999rem) {
+  .hallway-preview__stage { min-height: 0; }
+}
+
+/* 2. Safe areas: keep HUD clear of notches and the home indicator. */
+.hallway-preview--touch .hallway-preview__heading,
+.hallway-preview--touch .hallway-progress,
+.hallway-preview--touch .hallway-preview__controls {
+  inset-inline: max(var(--gutter, 4vw), env(safe-area-inset-left, 0px)) max(var(--gutter, 4vw), env(safe-area-inset-right, 0px));
+}
+.hallway-preview--touch .hallway-back-to-start {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* 3. Compact landscape HUD: hide the heading copy and hint, single pill row, tighter progress offset. */
+@media (max-height: 35.999rem) {
+  .hallway-preview__heading p { display: none; }
+  .hallway-preview__hint { display: none; }
+  .hallway-progress { inset-block-start: 2.75rem; }
+  .hallway-preview__controls {
+    inset-block-end: max(.5rem, env(safe-area-inset-bottom, 0px));
+    gap: .4rem;
+  }
+  .hallway-preview__caption { gap: .4rem; }
+  .hallway-project-button,
+  .hallway-reset-button { min-height: 2.75rem; padding-block: .4rem; }
+  .hallway-back-to-start { bottom: 4.5rem; }
+}
+@media (orientation: landscape) and (max-height: 35.999rem) {
+  .hallway-preview__caption { flex-wrap: nowrap; }
+}
+
+/* 5. Hover hygiene: after a tap, touch browsers keep :hover stuck, so restore the resting look when hover is unavailable. */
+@media (hover: none) {
+  .hallway-project-button:hover:not([aria-pressed="true"]):not([data-near="true"]) {
+    border-color: rgba(92, 14, 22, .28);
+    background: rgba(243, 226, 184, .92);
+    color: #351016;
+  }
+  .hallway-project-button[data-near="true"]:hover {
+    border-color: #d93829;
+    background: #fff7e3;
+    box-shadow: 0 0 0 2px #d93829, 0 8px 22px rgba(70, 50, 30, .22);
+  }
+  .hallway-reset-button:hover {
+    border-color: rgba(92, 14, 22, .28);
+    background: rgba(239, 230, 222, .94);
+    color: #351016;
+  }
+  .hallway-back-to-start:hover {
+    border-color: rgba(205, 191, 159, .8);
+    background: #49362b;
+    color: #f3e2b8;
+  }
+}
