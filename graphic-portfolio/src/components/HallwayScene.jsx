@@ -198,6 +198,7 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
   const mountRef = useRef(null)
   const actionsRef = useRef(null)
   const [focusedId, setFocusedId] = useState(null)
+  const [atEnd, setAtEnd] = useState(false)
   const progressRef = useRef(null)
 
   // Keep latest callbacks in refs so parent prop identity changes never rebuild the WebGL context.
@@ -346,23 +347,24 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     }
 
     const portalZ = -hallwayLength + 5.30
-    const portalSideGeometry = new BoxGeometry(0.09, 5.15, 0.12)
-    const portalTopGeometry = new BoxGeometry(6.65, 0.09, 0.12)
-    const portalBottomGeometry = new BoxGeometry(6.65, 0.09, 0.12)
-    brassItems.push({ geometry: portalSideGeometry, x: -3.25, y: 0.08, z: portalZ })
-    brassItems.push({ geometry: portalSideGeometry, x: 3.25, y: 0.08, z: portalZ })
-    brassItems.push({ geometry: portalTopGeometry, x: 0, y: 2.61, z: portalZ })
-    revealItems.push({ geometry: portalBottomGeometry, x: 0, y: -2.45, z: portalZ })
+    // A framed architectural portal, scaled to leave a generous plaster margin around it.
+    const portalSideGeometry = new BoxGeometry(0.075, 4.55, 0.11)
+    const portalTopGeometry = new BoxGeometry(5.9, 0.075, 0.11)
+    const portalBottomGeometry = new BoxGeometry(5.9, 0.075, 0.11)
+    brassItems.push({ geometry: portalSideGeometry, x: -2.9, y: 0.08, z: portalZ })
+    brassItems.push({ geometry: portalSideGeometry, x: 2.9, y: 0.08, z: portalZ })
+    brassItems.push({ geometry: portalTopGeometry, x: 0, y: 2.355, z: portalZ })
+    revealItems.push({ geometry: portalBottomGeometry, x: 0, y: -2.195, z: portalZ })
 
     const innerZ = portalZ + 0.055
-    const innerSideGeometry = new BoxGeometry(0.035, 4.72, 0.075)
-    const innerEdgeGeometry = new BoxGeometry(6.12, 0.035, 0.075)
+    const innerSideGeometry = new BoxGeometry(0.028, 4.12, 0.07)
+    const innerEdgeGeometry = new BoxGeometry(5.52, 0.028, 0.07)
     const innerFrameMesh = new Mesh(
       trackGeo(mergeStaticGeometries([
-        { geometry: innerSideGeometry, x: -3.02, y: 0.08, z: innerZ },
-        { geometry: innerSideGeometry, x: 3.02, y: 0.08, z: innerZ },
-        { geometry: innerEdgeGeometry, x: 0, y: 2.42, z: innerZ },
-        { geometry: innerEdgeGeometry, x: 0, y: -2.26, z: innerZ },
+        { geometry: innerSideGeometry, x: -2.71, y: 0.08, z: innerZ },
+        { geometry: innerSideGeometry, x: 2.71, y: 0.08, z: innerZ },
+        { geometry: innerEdgeGeometry, x: 0, y: 2.14, z: innerZ },
+        { geometry: innerEdgeGeometry, x: 0, y: -1.98, z: innerZ },
       ])),
       innerFrameMaterial,
     )
@@ -426,42 +428,66 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     hallway.add(endWall)
 
     const portalBacking = new Mesh(
-      trackGeo(new PlaneGeometry(6.8, 4.95)),
+      trackGeo(new PlaneGeometry(6.0, 4.62)),
       trackMat(makeMaterial(PALETTE.portal, 0.94, 0)),
     )
     portalBacking.position.set(0, 0.08, -hallwayLength + 5.28)
     hallway.add(portalBacking)
 
+    // Dark bronze-maroon outer surround with a softly illuminated inset reveal.
+    const surroundMaterial = trackMat(makeMaterial(0x49362b, 0.42, 0.24))
+    const surroundSide = new BoxGeometry(0.14, 4.5, 0.16)
+    const surroundEdge = new BoxGeometry(5.95, 0.14, 0.16)
+    const surroundMesh = new Mesh(trackGeo(mergeStaticGeometries([
+      { geometry: surroundSide, x: -2.9, y: 0.08, z: -hallwayLength + 5.39 },
+      { geometry: surroundSide, x: 2.9, y: 0.08, z: -hallwayLength + 5.39 },
+      { geometry: surroundEdge, x: 0, y: 2.26, z: -hallwayLength + 5.39 },
+      { geometry: surroundEdge, x: 0, y: -2.10, z: -hallwayLength + 5.39 },
+    ])), surroundMaterial)
+    hallway.add(surroundMesh)
+
+    // A high-resolution panel atlas recreates the reference's illuminated stone,
+    // horizontal slab joints, paired fluted details and centered sign typography.
     const signatureCanvas = document.createElement('canvas')
-    signatureCanvas.width = 1024
-    signatureCanvas.height = 512
+    signatureCanvas.width = 1200
+    signatureCanvas.height = 900
     const signatureContext = signatureCanvas.getContext('2d')
-    signatureContext.clearRect(0, 0, signatureCanvas.width, signatureCanvas.height)
+    const panelGradient = signatureContext.createLinearGradient(0, 0, 1200, 900)
+    panelGradient.addColorStop(0, '#f5eee2')
+    panelGradient.addColorStop(0.5, '#e9dfcf')
+    panelGradient.addColorStop(1, '#f4ecdf')
+    signatureContext.fillStyle = panelGradient
+    signatureContext.fillRect(0, 0, 1200, 900)
+    const edgeGlow = signatureContext.createLinearGradient(0, 0, 0, 900)
+    edgeGlow.addColorStop(0, 'rgba(255,248,225,.95)')
+    edgeGlow.addColorStop(.08, 'rgba(255,248,225,.08)')
+    edgeGlow.addColorStop(.92, 'rgba(255,248,225,.08)')
+    edgeGlow.addColorStop(1, 'rgba(255,248,225,.95)')
+    signatureContext.fillStyle = edgeGlow
+    signatureContext.fillRect(0, 0, 1200, 900)
+    signatureContext.strokeStyle = 'rgba(111,83,59,.28)'
+    signatureContext.lineWidth = 2
+    ;[150, 750].forEach(y => { signatureContext.beginPath(); signatureContext.moveTo(0, y); signatureContext.lineTo(1200, y); signatureContext.stroke() })
+    ;[150, 1050].forEach(x => { signatureContext.beginPath(); signatureContext.moveTo(x, 0); signatureContext.lineTo(x, 900); signatureContext.stroke() })
+    signatureContext.strokeStyle = 'rgba(117,91,67,.28)'
+    signatureContext.lineWidth = 3
+    ;[174, 190, 206, 994, 1010, 1026].forEach(x => { signatureContext.beginPath(); signatureContext.moveTo(x, 165); signatureContext.lineTo(x, 735); signatureContext.stroke() })
     signatureContext.textAlign = 'center'
     signatureContext.textBaseline = 'middle'
-    signatureContext.fillStyle = '#5c0e16'
+    signatureContext.fillStyle = '#49362b'
     signatureContext.font = '700 190px Georgia, serif'
-    signatureContext.fillText('AB', 512, 190)
-    signatureContext.fillStyle = '#c81e2c'
-    signatureContext.fillRect(352, 310, 320, 3)
+    signatureContext.fillText('AB', 600, 360)
+    signatureContext.fillRect(455, 465, 290, 5)
     signatureContext.fillStyle = '#5c0e16'
-    signatureContext.font = '600 34px Arial, sans-serif'
+    signatureContext.font = '700 36px Arial, sans-serif'
     signatureContext.letterSpacing = '8px'
-    signatureContext.fillText('THANK YOU FOR VISITING', 512, 365)
-    signatureContext.fillStyle = '#d93829'
-    signatureContext.font = '700 26px Arial, sans-serif'
-    signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
+    signatureContext.fillText('THANK YOU FOR VISITING', 600, 535)
     const signatureTexture = trackTex(new CanvasTexture(signatureCanvas))
     signatureTexture.colorSpace = SRGBColorSpace
     signatureTexture.anisotropy = maxAnisotropy
-    const signatureMaterial = trackMat(new MeshBasicMaterial({
-      map: signatureTexture,
-      transparent: true,
-      depthWrite: false,
-      side: FrontSide,
-    }))
-    const signature = new Mesh(trackGeo(new PlaneGeometry(4.5, 2.25)), signatureMaterial)
-    signature.position.set(0, 0.1, -hallwayLength + 5.32)
+    const signatureMaterial = trackMat(new MeshBasicMaterial({ map: signatureTexture, toneMapped: false, side: FrontSide }))
+    const signature = new Mesh(trackGeo(new PlaneGeometry(5.45, 4.1)), signatureMaterial)
+    signature.position.set(0, 0.08, -hallwayLength + 5.46)
     hallway.add(signature)
 
     // Batch the 3 ceiling luminaires into 2 draw calls (housings + glowing lenses).
@@ -931,6 +957,8 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
         const currentProgress = scrollPath.progress
         if (currentProgress === lastScrollProgress && !focusedPoster) return
         lastScrollProgress = currentProgress
+        const reachedEnd = currentProgress >= 0.985
+        setAtEnd(previous => previous === reachedEnd ? previous : reachedEnd)
 
         if (progressFillEl) {
           progressFillEl.style.transform = `scaleX(${currentProgress})`
@@ -1110,6 +1138,18 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
             <span>The project gallery below remains available.</span>
           </div>
         </div>
+        {atEnd && (
+          <button
+            className="hallway-back-to-start"
+            type="button"
+            onClick={() => window.scrollTo({
+              top: window.scrollY + sectionRef.current.getBoundingClientRect().top,
+              behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+            })}
+          >
+            BACK TO START <span aria-hidden="true">↑</span>
+          </button>
+        )}
         <div className="hallway-progress" role="progressbar" aria-label="Exhibition progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0% through the exhibition"><span className="hallway-progress__fill" ref={progressRef} /></div>
         <div className="hallway-preview__controls" aria-label="Gallery project navigation">
           <div className="hallway-preview__caption">
@@ -1132,9 +1172,6 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
             </button>
           )}
           <span className="hallway-preview__hint" aria-hidden="true">SCROLL TO EXPLORE ↓</span>
-          <a className="hallway-contact-link" href="mailto:muhammadaamanbutt@gmail.com" aria-label="Contact the designer by email">
-            GET IN TOUCH <span aria-hidden="true">↗</span>
-          </a>
         </div>
       </div>
     </section>

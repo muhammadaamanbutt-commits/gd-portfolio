@@ -12,18 +12,15 @@ import {
   LinearMipmapLinearFilter,
   MathUtils,
   Matrix4,
-  Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
   Points,
   PointsMaterial,
-  Raycaster,
   RepeatWrapping,
   RGBAFormat,
   SRGBColorSpace,
-  Vector2,
   Vector3,
 } from 'three'
 
@@ -36,7 +33,6 @@ import {
  *  - slim parchment wall sconces with a dark red light wash
  *  - dark red ceiling downlights
  *  - drifting dark-red dust motes in the light (GPU-animated single Points draw call)
- *  - "Back to start" button on the end wall
  *  - very gentle mouse parallax
  *  - nav pill + hint text that follow the poster you are standing at
  */
@@ -100,15 +96,6 @@ export function addHallwayEnhancements({
     texture.colorSpace = SRGBColorSpace
     if (useAnisotropy) texture.anisotropy = anisotropy
     return track(textures, texture)
-  }
-  const roundedRect = (ctx, x, y, w, h, r) => {
-    ctx.beginPath()
-    ctx.moveTo(x + r, y)
-    ctx.arcTo(x + w, y, x + w, y + h, r)
-    ctx.arcTo(x + w, y + h, x, y + h, r)
-    ctx.arcTo(x, y + h, x, y, r)
-    ctx.arcTo(x, y, x + w, y, r)
-    ctx.closePath()
   }
   // Wall planes in this scene face into the hall with rotation.y = ±90°.
   const faceInward = side => (side < 0 ? Math.PI / 2 : -Math.PI / 2)
@@ -306,80 +293,7 @@ export function addHallwayEnhancements({
     root.add(motes)
   }
 
-  /* ---------- 6. "Back to start" button on the end wall ---------- */
-  const backZ = -L + 5.655
-  const backY = -1.5
-  const backTextures = {}
-  ;['idle', 'hover'].forEach(state => {
-    const { canvas, ctx } = makeCanvas(512, 128)
-    roundedRect(ctx, 4, 4, 504, 120, 60)
-    ctx.fillStyle = state === 'hover' ? '#5c0e16' : 'rgba(243,226,184,0.92)'
-    ctx.fill()
-    ctx.lineWidth = 5
-    ctx.strokeStyle = '#5c0e16'
-    ctx.stroke()
-    ctx.fillStyle = state === 'hover' ? '#f3e2b8' : '#5c0e16'
-    ctx.font = '800 40px Arial, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '4px'
-    ctx.fillText('BACK TO START ↑', 256, 66)
-    backTextures[state] = toTexture(canvas)
-  })
-  const backMaterial = mat(new MeshBasicMaterial({
-    map: backTextures.idle, transparent: true, depthWrite: false, toneMapped: false,
-  }))
-  const backButton = new Mesh(geo(new PlaneGeometry(2.3, 0.575)), backMaterial)
-  backButton.position.set(0, backY, backZ)
-  root.add(backButton)
-
-  const raycaster = new Raycaster()
-  const pointer = new Vector2()
-  const backReachable = () => camera.position.z < -50
-  const computeNdc = (clientX, clientY) => {
-    const bounds = readBounds()
-    if (!bounds.width || !bounds.height) return false
-    pointer.set(
-      ((clientX - bounds.left) / bounds.width) * 2 - 1,
-      -((clientY - bounds.top) / bounds.height) * 2 + 1,
-    )
-    return true
-  }
-  const hitsBackAt = (clientX, clientY) => {
-    if (!backReachable() || !computeNdc(clientX, clientY)) return false
-    raycaster.setFromCamera(pointer, camera)
-    return raycaster.intersectObject(backButton, false).length > 0
-  }
-
-  let backHover = false
-  let backPointerDirty = false
-  let backClientX = 0
-  let backClientY = 0
-  const setBackHover = hit => {
-    if (hit === backHover) return
-    backHover = hit
-    backMaterial.map = backTextures[hit ? 'hover' : 'idle']
-    renderer.domElement.style.cursor = hit ? 'pointer' : ''
-  }
-  const onBackMove = event => {
-    backClientX = event.clientX
-    backClientY = event.clientY
-    backPointerDirty = true
-  }
-  const onBackLeave = () => {
-    backPointerDirty = false
-    setBackHover(false)
-  }
-  const onBackClick = event => {
-    if (!hitsBackAt(event.clientX, event.clientY)) return
-    const top = section.getBoundingClientRect().top + window.scrollY
-    window.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' })
-  }
-  renderer.domElement.addEventListener('pointermove', onBackMove, { passive: true })
-  renderer.domElement.addEventListener('pointerleave', onBackLeave, { passive: true })
-  renderer.domElement.addEventListener('click', onBackClick)
-
-  /* ---------- 7. parallax + poster-aware nav ---------- */
+  /* ---------- 6. parallax + poster-aware nav ---------- */
   const aim = new Vector3()
   const useParallax = finePointer && !reduceMotion
   let mx = 0
@@ -434,21 +348,13 @@ export function addHallwayEnhancements({
     py += (targetY - py) * PARALLAX_EASE
     aim.set(lookTarget.x + px * PARALLAX_X, lookTarget.y - py * PARALLAX_Y, lookTarget.z)
     if (!reduceMotion) dustUniforms.uTime.value = now * 0.00035
-    if (backPointerDirty) {
-      backPointerDirty = false
-      setBackHover(hitsBackAt(backClientX, backClientY))
-    }
     syncNav()
   }
 
   const dispose = () => {
-    renderer.domElement.removeEventListener('pointermove', onBackMove)
-    renderer.domElement.removeEventListener('pointerleave', onBackLeave)
-    renderer.domElement.removeEventListener('click', onBackClick)
     window.removeEventListener('pointermove', onWindowPointer)
     for (let i = 0; i < buttons.length; i += 1) buttons[i].removeAttribute('data-near')
     if (hint) hint.textContent = HINTS.start
-    if (renderer.domElement.style.cursor === 'pointer' && backHover) renderer.domElement.style.cursor = ''
     hallway.remove(root)
     wallMaterial.map = null
     wallMaterial.needsUpdate = true

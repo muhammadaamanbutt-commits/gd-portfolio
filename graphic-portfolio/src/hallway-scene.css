@@ -320,3 +320,57 @@
   .hallway-2d__projects { display: grid; grid-template-columns: minmax(0, 1fr); }
   .hallway-2d__projects button { justify-content: space-between; }
 }
+
+/* Appears only after the visitor reaches the end; this is the separate functional return control. */
+.hallway-back-to-start {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: clamp(5.8rem, 13vh, 8.5rem);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 2.8rem;
+  padding: .65rem 1.15rem;
+  transform: translate(-50%, 0);
+  animation: hallway-button-rise .48s cubic-bezier(.2, .78, .25, 1) both;
+  border: 1px solid rgba(205, 191, 159, .8);
+  border-radius: 2px;
+  background: #49362b;
+  color: #f3e2b8;
+  box-shadow: 0 5px 16px rgba(35, 19, 14, .2);
+  font-size: .76rem;
+  font-weight: 800;
+  letter-spacing: .12em;
+  cursor: pointer;
+  transition: background .2s ease, color .2s ease, border-color .2s ease;
+}
+.hallway-back-to-start:hover {
+  border-color: #5c0e16;
+  background: #5c0e16;
+  color: #f3e2b8;
+}
+.hallway-back-to-start:focus-visible {
+  outline: 2px solid #5c0e16;
+  outline-offset: 4px;
+  box-shadow: 0 0 0 2px rgba(243, 226, 184, .9);
+}
+@media (max-width: 42rem) {
+  .hallway-back-to-start {
+    bottom: 7.5rem;
+    min-height: 2.55rem;
+    padding: .55rem .9rem;
+    font-size: .68rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hallway-back-to-start { transition: none; }
+}
+@keyframes hallway-button-rise {
+  from { transform: translate(-50%, 24px); }
+  to { transform: translate(-50%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hallway-back-to-start { animation: none; }
+}
