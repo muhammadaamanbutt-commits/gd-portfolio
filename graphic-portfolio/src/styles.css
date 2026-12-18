@@ -12,6 +12,7 @@
       --line: rgba(243, 226, 184, .2);
       --gutter: clamp(1rem, 4vw, 3.5rem);
       --content-width: 90rem;
+      /* Written at runtime by Header.jsx (ResizeObserver); 0px is only the pre-hydration fallback. */
       --header-height: 0px;
       --hero-height: 100vh;
     }
@@ -314,9 +315,10 @@
         radial-gradient(ellipse 38% 70% at 60% 44%, rgba(117, 24, 34, .28), transparent 82%);
     }
 
+    /* The portrait starts directly under the sticky header (real measured height). */
     .hero-bg .portrait-stage {
-      inset: calc(var(--header-height) + .75rem) max(5vw, calc((100vw - 90rem) / 2)) auto auto;
-      block-size: calc(var(--hero-height) - var(--header-height) + 4rem);
+      inset: var(--header-height) max(5vw, calc((100vw - 90rem) / 2)) auto auto;
+      block-size: calc(var(--hero-height) + 4rem);
       aspect-ratio: 607 / 1331;
       max-inline-size: 44%;
       /* Bottom fade + soft left-edge fade so the photo's backdrop blends into the hero. */
@@ -519,6 +521,8 @@
       /* Contain children's margins so the last card's bottom margin cannot
          collapse out of the gallery and expose the fixed hero behind it. */
       display: flow-root;
+      /* Tilted poster-frame corner brackets must never create a horizontal scrollbar. */
+      overflow-x: clip;
       background: var(--void);
       box-shadow: 0 -1.5rem 4rem rgba(0, 0, 0, .3);
     }
@@ -532,6 +536,7 @@
     }
 
     .poster-panel {
+      overflow-x: clip;
       border-block-start: 1px solid var(--line);
     }
 
@@ -678,18 +683,19 @@
       color: var(--parchment);
     }
 
+    /* Wraps only at word boundaries; the address fits on one line down to 320px. */
     .footer-email {
       display: inline-block;
       max-inline-size: 100%;
       min-block-size: 2.75rem;
       padding-block: .5rem;
       margin-block-end: clamp(2rem, 4vw, 3.5rem);
-      font-size: clamp(1rem, .8rem + 1vw, 1.5rem);
+      font-size: clamp(.875rem, .72rem + 1vw, 1.5rem);
       font-weight: 600;
       color: var(--ember);
       text-decoration: underline;
       text-underline-offset: .3em;
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
     }
 
     .footer-meta {
@@ -711,11 +717,17 @@
         flex-basis: 100%;
       }
 
+      /* Open menu stays reachable in landscape: capped to the viewport below the top row
+         (not var(--header-height), which already includes the open menu and would feed back). */
       .js .nav.is-open .nav-links {
         display: flex;
         flex-direction: column;
         align-items: stretch;
         padding-block-start: .5rem;
+        max-block-size: calc(100vh - 5rem - env(safe-area-inset-top, 0px));
+        max-block-size: calc(100svh - 5rem - env(safe-area-inset-top, 0px));
+        overflow-y: auto;
+        overscroll-behavior: contain;
       }
 
       .js .nav.is-open .nav-links a {
@@ -927,7 +939,7 @@
 
       .featured-text .desc,
       .signature .role-desc {
-        font-size: .6875rem;
+        font-size: .7rem;
       }
     }
 
@@ -977,14 +989,15 @@
 
       .featured-text .desc,
       .signature .role-desc {
-        font-size: .6875rem;
+        font-size: .7rem;
       }
     }
 
     @media (min-width: 30rem) and (max-height: 24rem) {
+      /* Hero is in normal flow here (below the in-flow header), so no header offset is added. */
       .hero-content {
         column-gap: 1.25rem;
-        padding-block-start: calc(var(--header-height) + .5rem);
+        padding-block-start: .5rem;
       }
 
       .hero-sub {
@@ -1003,7 +1016,7 @@
 
       .hero-bottom-row .badge {
         position: absolute;
-        inset: calc(var(--header-height) + .5rem) auto auto 34%;
+        inset: .5rem auto auto 34%;
       }
 
       .signature {
@@ -1048,10 +1061,11 @@
       max-inline-size: min(48ch, 48%);
     }
 
-    /* Mobile: keep fixed hero with adjusted portrait positioning */
+    /* Mobile / tablet portrait: keep fixed hero with a centered portrait. */
     @media (max-width: 53.999rem) {
       .hero-bg .portrait-stage {
-        inset: calc(var(--header-height) + .75rem) auto auto 50%;
+        /* Tucks slightly under the in-flow header (real measured height). */
+        inset: calc(var(--header-height) - .5rem) auto auto 50%;
         transform: translateX(-50%);
         inline-size: clamp(16rem, 65vw, 25rem);
         max-inline-size: 90%;
@@ -1126,6 +1140,67 @@
       }
     }
 
+    /* Phones whose content cannot fit one viewport (short portrait screens, 320px-wide phones):
+       release the hero from position: fixed so touch scrolling is never trapped in a fixed layer.
+       Same pattern as the landscape rule below. */
+    @media (max-width: 53.999rem) and (max-height: 46rem),
+    (max-width: 23rem) {
+      main {
+        padding-block-start: 0;
+      }
+
+      .hero {
+        position: relative;
+        inset: auto;
+        block-size: auto;
+        min-block-size: calc(var(--hero-height) - var(--header-height));
+        overflow: hidden;
+      }
+
+      .hero-content {
+        min-block-size: calc(var(--hero-height) - var(--header-height));
+      }
+
+      /* Hero now starts below the in-flow header. */
+      .hero-bg .portrait-stage {
+        inset-block-start: 0;
+      }
+    }
+
+    /* Compact phones (320px-368px). */
+    @media (max-width: 23rem) {
+      .hero-bg .portrait-stage {
+        inline-size: clamp(13rem, 62vw, 15.5rem);
+      }
+
+      .hero-content {
+        padding-block-start: clamp(13.5rem, 62vw, 17rem);
+      }
+
+      .hero-headline {
+        font-size: clamp(2.75rem, 15vw, 3.75rem);
+      }
+
+      .hero-sub {
+        font-size: .9375rem;
+      }
+
+      .hero-cta {
+        inline-size: 100%;
+      }
+    }
+
+    /* Mid-size desktop / split-screen (864px-1088px): keep copy, badge and portrait apart. */
+    @media (min-width: 54rem) and (max-width: 68rem) {
+      .hero-sub {
+        max-inline-size: min(46ch, 50%);
+      }
+
+      .hero-bg .portrait-stage {
+        max-inline-size: 42%;
+      }
+    }
+
     /* Wide but short devices use side-by-side zones; the face never sits under copy. */
     @media (max-height: 35.999rem) {
       main {
@@ -1152,6 +1227,7 @@
         font-size: clamp(3.25rem, 7vw, 6rem);
       }
 
+      /* Hero is in flow below the header here, so the portrait offset is just a small inset. */
       .hero-bg .portrait-stage {
         inset: 1rem 4% auto auto;
         transform: none;
@@ -1225,12 +1301,14 @@
       pointer-events: all;
     }
 
+    /* Vertical page scroll stays native; horizontal drags belong to the slider. */
     .comparison-wrapper {
       position: relative;
       inline-size: 100%;
       block-size: 100%;
       overflow: hidden;
       border-radius: .125rem;
+      touch-action: pan-y;
     }
 
     .comparison-left,
@@ -1279,6 +1357,7 @@
       transform: translateX(-1px);
       z-index: 20;
       box-shadow: 0 0 1rem rgba(0, 0, 0, .5);
+      touch-action: none;
     }
 
     .comparison-handle {
@@ -1295,6 +1374,7 @@
       place-items: center;
       box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .6), 0 0 0 2px rgba(243, 226, 184, .3);
       transition: transform .2s ease, box-shadow .2s ease;
+      touch-action: none;
     }
 
     .comparison-handle:hover {
@@ -1368,22 +1448,55 @@
       }
     }
 
-/* Keep the portrait clear of the sticky navigation on desktop and mobile. */
-@media (min-width: 54rem) {
-  .hero-bg .portrait-stage {
-    inset-block-start: calc(var(--header-height) + 4.25rem);
-  }
-}
-@media (max-width: 53.999rem) {
-  .hero-bg .portrait-stage {
-    inset-block-start: calc(var(--header-height) + 3.75rem);
-  }
-}
-@media (max-height: 35.999rem) {
-  .hero-bg .portrait-stage {
-    inset-block-start: calc(var(--header-height) + 3.25rem);
-  }
-}
+    /* Small phones: keep the poster visible around the handle and labels. */
+    @media (max-width: 23rem) {
+      .comparison-handle {
+        inline-size: 3.25rem;
+        block-size: 3.25rem;
+      }
+
+      .comparison-label {
+        inset-block-start: .625rem;
+      }
+
+      .comparison-label.left {
+        inset-inline-start: .625rem;
+      }
+
+      .comparison-label.right {
+        inset-inline-end: .625rem;
+      }
+    }
+
+    /* Below 42rem: stack footer meta cleanly. */
+    @media (max-width: 42rem) {
+      .footer-meta {
+        flex-direction: column;
+        gap: .5rem;
+      }
+    }
+
+    /* Project cards on small desktop / landscape tablets: do not squeeze the copy. */
+    @media (min-width: 54rem) and (max-width: 68rem) {
+      .poster-stage {
+        max-inline-size: 24rem;
+      }
+
+      .poster-layout {
+        gap: clamp(2rem, 4vw, 4rem);
+      }
+    }
+
+    /* QHD / 4K: balanced composition instead of ever-wider columns. */
+    @media (min-width: 90rem) {
+      .poster-info {
+        max-inline-size: 40rem;
+      }
+
+      .poster-stage {
+        max-inline-size: 31rem;
+      }
+    }
 
 /* Let the final project card finish close to the contact section instead of
    retaining a full-viewport minimum height and oversized bottom spacing.

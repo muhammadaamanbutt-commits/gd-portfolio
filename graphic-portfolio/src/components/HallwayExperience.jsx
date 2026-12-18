@@ -41,7 +41,6 @@ const HALLWAY_SUSPENSE_SHELL = (
           ))}
         </div>
         <span className="hallway-preview__hint">SCROLL TO EXPLORE ↓</span>
-        <span className="hallway-contact-link">GET IN TOUCH ↗</span>
       </div>
     </div>
   </section>

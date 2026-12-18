@@ -234,11 +234,19 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
     scene.fog = new Fog(PALETTE.ash, 38, 100)
 
     const camera = new PerspectiveCamera(58, 1, 0.1, 120)
+    const updateCameraFOV = () => {
+      const aspect = camera.aspect
+      let fov = 58
+      if (aspect < 1.35) fov = Math.min(72, Math.max(58, 58 + (1.35 - aspect) * 20))
+      else if (aspect > 2.1) fov = 54 - Math.min(1, (aspect - 2.1) / 0.6) * 2
+      if (Math.abs(camera.fov - fov) > 0.01) camera.fov = fov
+    }
     camera.position.set(0, 0, 0)
     const lookTarget = new Vector3(0, 0, -12)
 
     const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    const lowPowerDevice = (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4)
+    renderer.setPixelRatio(lowPowerDevice ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
     renderer.shadowMap.enabled = false
     renderer.outputColorSpace = SRGBColorSpace
     renderer.toneMapping = ACESFilmicToneMapping
@@ -803,11 +811,22 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       if (focusTween) focusTween.kill()
       gsap.killTweensOf(camera.position)
       gsap.killTweensOf(lookTarget)
-      const insideX = (poster.side === 'left' ? -1 : 1) * (hallwayWidth / 2 - 2.95)
+      const sideSign = poster.side === 'left' ? -1 : 1
+      const baseDX = Math.abs(group.position.x - sideSign * (hallwayWidth / 2 - 2.95))
+      const baseDZ = 3.2
+      const baseDist = Math.hypot(baseDX, baseDZ)
+      const vHalf = Math.tan(camera.fov * Math.PI / 360)
+      const hHalf = vHalf * camera.aspect
+      const apparentWidth = posterWidth * (baseDX / baseDist)
+      const neededDist = Math.max((posterHeight / 2) / vHalf, (apparentWidth / 2) * 1.15 / hHalf)
+      const pullback = Math.min(2, Math.max(1, neededDist / baseDist))
+      const maxCamX = hallwayWidth / 2 - 0.6
+      const insideX = Math.max(-maxCamX, Math.min(maxCamX, group.position.x - sideSign * baseDX * pullback))
+      const focusZ = poster.z + baseDZ * pullback
       focusTween = gsap.to(camera.position, {
         x: insideX,
         y: 0.12,
-        z: poster.z + 3.2,
+        z: focusZ,
         duration: 1.05,
         ease: 'power3.inOut',
       })
@@ -914,11 +933,27 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       const width = Math.max(1, mount.clientWidth)
       const height = Math.max(1, mount.clientHeight)
       camera.aspect = width / height
+      updateCameraFOV()
       camera.updateProjectionMatrix()
       renderer.setSize(width, height, false)
       boundsDirty = true
     }
-    const resizeObserver = new ResizeObserver(resize)
+    let refreshTimer = 0
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => {
+        if (disposed) return
+        if (focusedPoster) {
+          focusPoster(focusedPoster)
+          return
+        }
+        ScrollTrigger.refresh()
+      }, 150)
+    }
+    const resizeObserver = new ResizeObserver(() => {
+      resize()
+      scheduleRefresh()
+    })
     resizeObserver.observe(mount)
     resize()
 
@@ -1096,6 +1131,7 @@ const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady 
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave)
       renderer.domElement.removeEventListener('click', onClick)
       resizeObserver.disconnect()
+      window.clearTimeout(refreshTimer)
       enhancements.dispose()
 
       ambient.dispose?.()

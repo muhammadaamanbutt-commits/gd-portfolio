@@ -51,7 +51,6 @@ export default function ProjectDetailDrawer({ project, originRect, initialImage,
     document.body.style.overflow = 'hidden'
     closeButtonRef.current?.focus()
 
-    const panel = document.getElementById('project-detail-panel')
     const onKeyDown = event => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -59,22 +58,30 @@ export default function ProjectDetailDrawer({ project, originRect, initialImage,
         return
       }
       if (event.key !== 'Tab') return
-      const focusable = panel?.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')
-      if (!focusable?.length) return
+      const panel = document.getElementById('project-detail-panel')
+      // The close button is portaled to <body>, outside the panel, so it is
+      // added to the focus cycle explicitly (first stop) to keep it reachable.
+      const inside = Array.from(panel?.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])') ?? [])
+      const focusable = [closeButtonRef.current, ...inside].filter(Boolean)
+      if (!focusable.length) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
+      const active = document.activeElement
+      if (!focusable.includes(active)) {
+        event.preventDefault()
+        first.focus()
+      } else if (event.shiftKey && active === first) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && active === last) {
         event.preventDefault()
         first.focus()
       }
     }
 
-    panel?.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown)
     return () => {
-      panel?.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown)
       document.body.style.overflow = previousOverflow
       requestAnimationFrame(() => previousFocusRef.current?.focus?.())
     }
