@@ -14,6 +14,8 @@
   min-height: 24rem;
   overflow: hidden;
   isolation: isolate;
+  /* Isolate layout, style, and paint inside the sticky stage without breaking sticky positioning on .hallway-preview. */
+  contain: layout style paint;
   background: #cfc7be;
 }
 .hallway-preview__heading {
@@ -24,6 +26,7 @@
   align-items: end;
   justify-content: space-between;
   gap: 1rem 2rem;
+  contain: layout style;
   pointer-events: none;
 }
 .hallway-preview__eyebrow {
@@ -45,8 +48,10 @@
   height: 3px;
   overflow: hidden;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(92, 14, 22, .18), rgba(92, 14, 22, .18));
+  /* Solid color instead of identical-stop linear-gradient avoids unnecessary gradient shader work. */
+  background: rgba(92, 14, 22, .18);
   box-shadow: 0 1px 0 rgba(243, 226, 184, .5);
+  contain: strict;
   pointer-events: none;
 }
 .hallway-progress::after {
@@ -73,6 +78,7 @@
   height: 100%;
   background: #cfc7be;
   overflow: hidden;
+  contain: strict;
 }
 .hallway-canvas {
   position: absolute;
@@ -80,6 +86,7 @@
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: pan-y;
 }
 .hallway-scene__fallback {
   position: absolute;
@@ -107,6 +114,7 @@
   flex-direction: column;
   align-items: center;
   gap: .75rem;
+  contain: layout style;
 }
 .hallway-preview__caption {
   display: flex;
@@ -143,6 +151,8 @@
   border-color: #5c0e16;
   background: #5c0e16;
   color: #f3e2b8;
+  /* Skip compositor backdrop blur when the background is 100% opaque. */
+  backdrop-filter: none;
 }
 .hallway-project-button[aria-pressed="true"] span {
   color: #ffb18e;
@@ -223,7 +233,8 @@
   .hallway-project-button,
   .hallway-reset-button,
   .hallway-contact-link,
-  .hallway-2d__contact { transition: none; }
+  .hallway-2d__contact,
+  .hallway-2d__projects button { transition: none; }
 }
 .hallway-preview.is-static-fallback {
   height: auto;
@@ -248,6 +259,7 @@
   color: #12060a;
   background: #cfc7be;
   border-block: 1px solid rgba(92, 14, 22, .16);
+  contain: layout style;
 }
 .hallway-2d__intro { max-width: 38rem; }
 .hallway-2d__eyebrow {
@@ -307,7 +319,4 @@
 @media (max-width: 23rem) {
   .hallway-2d__projects { display: grid; grid-template-columns: minmax(0, 1fr); }
   .hallway-2d__projects button { justify-content: space-between; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hallway-2d__projects button { transition: none; }
 }

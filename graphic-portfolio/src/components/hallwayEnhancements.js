@@ -1,4 +1,31 @@
-import * as THREE from 'three'
+import {
+  AdditiveBlending,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  CircleGeometry,
+  DataTexture,
+  Group,
+  InstancedMesh,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  MathUtils,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Object3D,
+  PlaneGeometry,
+  Points,
+  PointsMaterial,
+  Raycaster,
+  RepeatWrapping,
+  RGBAFormat,
+  SRGBColorSpace,
+  Vector2,
+  Vector3,
+} from 'three'
 
 /*
  * Additive hallway features. Nothing here replaces or edits the existing
@@ -8,14 +35,10 @@ import * as THREE from 'three'
  *  - soft plaster wall texture + faint maroon-tinted crown / base shading
  *  - slim parchment wall sconces with a dark red light wash
  *  - dark red ceiling downlights
- *  - drifting dark-red dust motes in the light (one Points draw call)
+ *  - drifting dark-red dust motes in the light (GPU-animated single Points draw call)
  *  - "Back to start" button on the end wall
  *  - very gentle mouse parallax
  *  - nav pill + hint text that follow the poster you are standing at
- *
- * Colours come from the site palette: ash, parchment, maroon, crimson/red.
- * Everything is unlit or reuses the lights already in the scene, so no extra
- * lights, shadow maps or render passes are added.
  */
 
 const LIGHT_RED = 0x8a0f1c    // lamp tips + downlight cores (dark red)
@@ -45,10 +68,13 @@ export function addHallwayEnhancements({
   glowTexture,
   wallMaterial,
   isFocused = () => false,
+  getBounds,
+  prefersReducedMotion,
+  isFinePointer,
 }) {
   const { width: W, height: H, length: L, centerZ } = dims
   const half = W / 2
-  const root = new THREE.Group()
+  const root = new Group()
   root.name = 'hallway-enhancements'
   hallway.add(root)
 
@@ -59,8 +85,9 @@ export function addHallwayEnhancements({
   const geo = g => track(geometries, g)
   const mat = m => track(materials, m)
   const anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const finePointer = window.matchMedia('(pointer: fine)').matches
+  const reduceMotion = prefersReducedMotion ?? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const finePointer = isFinePointer ?? window.matchMedia('(pointer: fine)').matches
+  const readBounds = getBounds || (() => renderer.domElement.getBoundingClientRect())
 
   const makeCanvas = (w, h) => {
     const canvas = document.createElement('canvas')
@@ -68,10 +95,10 @@ export function addHallwayEnhancements({
     canvas.height = h
     return { canvas, ctx: canvas.getContext('2d') }
   }
-  const toTexture = canvas => {
-    const texture = new THREE.CanvasTexture(canvas)
-    texture.colorSpace = THREE.SRGBColorSpace
-    texture.anisotropy = anisotropy
+  const toTexture = (canvas, useAnisotropy = true) => {
+    const texture = new CanvasTexture(canvas)
+    texture.colorSpace = SRGBColorSpace
+    if (useAnisotropy) texture.anisotropy = anisotropy
     return track(textures, texture)
   }
   const roundedRect = (ctx, x, y, w, h, r) => {
@@ -86,52 +113,70 @@ export function addHallwayEnhancements({
   // Wall planes in this scene face into the hall with rotation.y = ±90°.
   const faceInward = side => (side < 0 ? Math.PI / 2 : -Math.PI / 2)
   const sides = [-1, 1]
+  const dummy = new Object3D()
 
-  /* ---------- 1. very soft plaster texture on the existing wall material ---------- */
+  /* ---------- 1. soft plaster texture via DataTexture (fast LCG PRNG; avoids Canvas 2D + Math.random overhead) ---------- */
   {
-    const { canvas, ctx } = makeCanvas(256, 256)
-    const image = ctx.createImageData(256, 256)
-    for (let i = 0; i < image.data.length; i += 4) {
-      const v = 249 + Math.floor(Math.random() * 7)
-      image.data[i] = image.data[i + 1] = image.data[i + 2] = v
-      image.data[i + 3] = 255
+    const size = 256
+    const data = new Uint8Array(size * size * 4)
+    let seed = 0x5c0e16
+    for (let i = 0; i < data.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      const v = 249 + ((seed >>> 29) % 7)
+      data[i] = v
+      data[i + 1] = v
+      data[i + 2] = v
+      data[i + 3] = 255
     }
-    ctx.putImageData(image, 0, 0)
-    const plaster = toTexture(canvas)
-    plaster.wrapS = plaster.wrapT = THREE.RepeatWrapping
+    const plaster = track(textures, new DataTexture(data, size, size, RGBAFormat))
+    plaster.colorSpace = SRGBColorSpace
+    plaster.magFilter = LinearFilter
+    plaster.minFilter = LinearMipmapLinearFilter
+    plaster.generateMipmaps = true
+    plaster.wrapS = plaster.wrapT = RepeatWrapping
     plaster.repeat.set(L / 3, H / 3)
+    plaster.anisotropy = anisotropy
+    plaster.needsUpdate = true
     wallMaterial.map = plaster
     wallMaterial.needsUpdate = true
   }
 
-  /* ---------- 2. maroon crown shadow + base shading along both walls ---------- */
+  /* ---------- 2. maroon crown shadow + base shading (1px-wide gradient + InstancedMesh) ---------- */
   {
     const gradient = stops => {
-      const { canvas, ctx } = makeCanvas(4, 128)
+      const { canvas, ctx } = makeCanvas(1, 128)
       const g = ctx.createLinearGradient(0, 0, 0, 128)
-      stops.forEach(([o, c]) => g.addColorStop(o, c))
+      for (let i = 0; i < stops.length; i += 1) g.addColorStop(stops[i][0], stops[i][1])
       ctx.fillStyle = g
-      ctx.fillRect(0, 0, 4, 128)
-      return toTexture(canvas)
+      ctx.fillRect(0, 0, 1, 128)
+      return toTexture(canvas, false)
     }
-    const shadeMaterial = map => mat(new THREE.MeshBasicMaterial({
+    const shadeMaterial = map => mat(new MeshBasicMaterial({
       map, transparent: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     }))
     const crown = shadeMaterial(gradient([[0, 'rgba(60,10,16,0.22)'], [0.45, 'rgba(60,10,16,0.07)'], [1, 'rgba(60,10,16,0)']]))
     const base = shadeMaterial(gradient([[0, 'rgba(60,10,16,0)'], [1, 'rgba(60,10,16,0.12)']]))
-    const crownGeo = geo(new THREE.PlaneGeometry(L, 1.1))
-    const baseGeo = geo(new THREE.PlaneGeometry(L, 2.2))
-    sides.forEach(side => {
-      const top = new THREE.Mesh(crownGeo, crown)
-      top.position.set(side * (half - 0.01), H / 2 - 0.55, centerZ)
-      top.rotation.y = faceInward(side)
-      root.add(top)
-      const bottom = new THREE.Mesh(baseGeo, base)
-      bottom.position.set(side * (half - 0.01), -H / 2 + 1.1, centerZ)
-      bottom.rotation.y = faceInward(side)
-      root.add(bottom)
-    })
+    const crownMesh = new InstancedMesh(geo(new PlaneGeometry(L, 1.1)), crown, 2)
+    const baseMesh = new InstancedMesh(geo(new PlaneGeometry(L, 2.2)), base, 2)
+    dummy.scale.set(1, 1, 1)
+    for (let s = 0; s < sides.length; s += 1) {
+      const side = sides[s]
+      const x = side * (half - 0.01)
+      const ry = faceInward(side)
+      dummy.rotation.set(0, ry, 0)
+      dummy.position.set(x, H / 2 - 0.55, centerZ)
+      dummy.updateMatrix()
+      crownMesh.setMatrixAt(s, dummy.matrix)
+      dummy.position.set(x, -H / 2 + 1.1, centerZ)
+      dummy.updateMatrix()
+      baseMesh.setMatrixAt(s, dummy.matrix)
+    }
+    crownMesh.frustumCulled = false
+    baseMesh.frustumCulled = false
+    root.add(crownMesh, baseMesh)
+    track(geometries, crownMesh)
+    track(geometries, baseMesh)
   }
 
   /* ---------- 3. dark red ceiling downlights (two instanced draw calls) ---------- */
@@ -139,23 +184,24 @@ export function addHallwayEnhancements({
     const zs = []
     for (let z = -6; z > -L + 12; z -= 8) zs.push(z)
     const count = zs.length * 2
-    const dots = new THREE.InstancedMesh(
-      geo(new THREE.CircleGeometry(0.075, 20)),
-      mat(new THREE.MeshBasicMaterial({ color: LIGHT_RED, toneMapped: false })),
+    const dots = new InstancedMesh(
+      geo(new CircleGeometry(0.075, 20)),
+      mat(new MeshBasicMaterial({ color: LIGHT_RED, toneMapped: false })),
       count,
     )
-    const halos = new THREE.InstancedMesh(
-      geo(new THREE.PlaneGeometry(1, 1)),
-      mat(new THREE.MeshBasicMaterial({
+    const halos = new InstancedMesh(
+      geo(new PlaneGeometry(1, 1)),
+      mat(new MeshBasicMaterial({
         map: glowTexture, color: GLOW_RED, transparent: true, opacity: 0.6,
-        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+        blending: AdditiveBlending, depthWrite: false, toneMapped: false,
       })),
       count,
     )
-    const dummy = new THREE.Object3D()
     let i = 0
-    zs.forEach(z => {
-      sides.forEach(side => {
+    for (let zi = 0; zi < zs.length; zi += 1) {
+      const z = zs[zi]
+      for (let si = 0; si < sides.length; si += 1) {
+        const side = sides[si]
         dummy.rotation.set(Math.PI / 2, 0, 0)
         dummy.scale.set(1, 1, 1)
         dummy.position.set(side * (half - 0.55), H / 2 - 0.008, z)
@@ -166,80 +212,98 @@ export function addHallwayEnhancements({
         dummy.updateMatrix()
         halos.setMatrixAt(i, dummy.matrix)
         i += 1
-      })
-    })
+      }
+    }
     dots.frustumCulled = false
     halos.frustumCulled = false
     root.add(dots, halos)
-    track(geometries, dots)   // InstancedMesh has dispose() too
+    track(geometries, dots)
     track(geometries, halos)
   }
 
-  /* ---------- 4. parchment sconces with a dark red light wash ---------- */
+  /* ---------- 4. parchment sconces via InstancedMesh (20 meshes -> 3 draw calls) ---------- */
   {
-    const lampMaterial = mat(new THREE.MeshStandardMaterial({ color: 0xe6d8b4, roughness: 0.5, metalness: 0.05 }))
-    const tipMaterial = mat(new THREE.MeshBasicMaterial({ color: LIGHT_RED, toneMapped: false }))
-    const washMaterial = mat(new THREE.MeshBasicMaterial({
+    const lampMaterial = mat(new MeshStandardMaterial({ color: 0xe6d8b4, roughness: 0.5, metalness: 0.05 }))
+    const tipMaterial = mat(new MeshBasicMaterial({ color: LIGHT_RED, toneMapped: false }))
+    const washMaterial = mat(new MeshBasicMaterial({
       map: glowTexture, color: GLOW_RED, transparent: true, opacity: 0.5,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      blending: AdditiveBlending, depthWrite: false, toneMapped: false,
     }))
-    const lampGeo = geo(new THREE.BoxGeometry(0.26, 0.62, 0.1))
-    const tipGeo = geo(new THREE.BoxGeometry(0.2, 0.03, 0.03))
-    const washGeo = geo(new THREE.PlaneGeometry(3.4, 4.8))
-    // Placed in the gaps between and opposite the project posters.
     const spots = [[-1, -35], [-1, -67], [1, -15], [1, -55], [1, -67]]
-    spots.forEach(([side, z]) => {
-      const group = new THREE.Group()
-      group.position.set(side * (half - 0.1), 0.55, z)
-      group.rotation.y = faceInward(side)
-      const wash = new THREE.Mesh(washGeo, washMaterial)
-      wash.position.set(0, 0.25, 0.012)
-      group.add(wash)
-      const lamp = new THREE.Mesh(lampGeo, lampMaterial)
-      lamp.position.z = 0.06
-      group.add(lamp)
-      ;[0.32, -0.32].forEach(y => {
-        const tip = new THREE.Mesh(tipGeo, tipMaterial)
-        tip.position.set(0, y, 0.115)
-        group.add(tip)
-      })
-      root.add(group)
-    })
+    const washes = new InstancedMesh(geo(new PlaneGeometry(3.4, 4.8)), washMaterial, spots.length)
+    const lamps = new InstancedMesh(geo(new BoxGeometry(0.26, 0.62, 0.1)), lampMaterial, spots.length)
+    const tips = new InstancedMesh(geo(new BoxGeometry(0.2, 0.03, 0.03)), tipMaterial, spots.length * 2)
+
+    const parentMatrix = new Matrix4()
+    const localMatrix = new Matrix4()
+    const instanceMatrix = new Matrix4()
+    dummy.scale.set(1, 1, 1)
+
+    for (let i = 0; i < spots.length; i += 1) {
+      const [side, z] = spots[i]
+      dummy.position.set(side * (half - 0.1), 0.55, z)
+      dummy.rotation.set(0, faceInward(side), 0)
+      dummy.updateMatrix()
+      parentMatrix.copy(dummy.matrix)
+
+      localMatrix.makeTranslation(0, 0.25, 0.012)
+      instanceMatrix.multiplyMatrices(parentMatrix, localMatrix)
+      washes.setMatrixAt(i, instanceMatrix)
+
+      localMatrix.makeTranslation(0, 0, 0.06)
+      instanceMatrix.multiplyMatrices(parentMatrix, localMatrix)
+      lamps.setMatrixAt(i, instanceMatrix)
+
+      localMatrix.makeTranslation(0, 0.32, 0.115)
+      instanceMatrix.multiplyMatrices(parentMatrix, localMatrix)
+      tips.setMatrixAt(i * 2, instanceMatrix)
+
+      localMatrix.makeTranslation(0, -0.32, 0.115)
+      instanceMatrix.multiplyMatrices(parentMatrix, localMatrix)
+      tips.setMatrixAt(i * 2 + 1, instanceMatrix)
+    }
+
+    washes.frustumCulled = false
+    lamps.frustumCulled = false
+    tips.frustumCulled = false
+    root.add(washes, lamps, tips)
+    track(geometries, washes)
+    track(geometries, lamps)
+    track(geometries, tips)
   }
 
-  /* ---------- 5. drifting dust motes (a single Points draw call) ---------- */
-  let animateDust = () => {}
+  /* ---------- 5. drifting dust motes (GPU vertex animation; zero per-frame CPU loop/upload) ---------- */
+  const dustUniforms = { uTime: { value: 0 } }
   {
     const count = 110
-    const base = new Float32Array(count * 3)
+    const positions = new Float32Array(count * 3)
     const phase = new Float32Array(count)
     for (let i = 0; i < count; i += 1) {
-      base[i * 3] = (Math.random() * 2 - 1) * (half - 0.6)
-      base[i * 3 + 1] = (Math.random() * 2 - 1) * (H / 2 - 0.5)
-      base[i * 3 + 2] = -Math.random() * (L - 8)
+      positions[i * 3] = (Math.random() * 2 - 1) * (half - 0.6)
+      positions[i * 3 + 1] = (Math.random() * 2 - 1) * (H / 2 - 0.5)
+      positions[i * 3 + 2] = -Math.random() * (L - 8)
       phase[i] = Math.random() * Math.PI * 2
     }
-    const positions = new Float32Array(base)
-    const geometry = geo(new THREE.BufferGeometry())
-    const attribute = new THREE.BufferAttribute(positions, 3)
-    geometry.setAttribute('position', attribute)
-    const material = mat(new THREE.PointsMaterial({
+    const geometry = geo(new BufferGeometry())
+    geometry.setAttribute('position', new BufferAttribute(positions, 3))
+    geometry.setAttribute('aPhase', new BufferAttribute(phase, 1))
+    const material = mat(new PointsMaterial({
       map: glowTexture, color: GLOW_RED, size: 0.3, transparent: true, opacity: 0.4,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true,
+      blending: AdditiveBlending, depthWrite: false, toneMapped: false, sizeAttenuation: true,
     }))
-    const motes = new THREE.Points(geometry, material)
+    material.customProgramCacheKey = () => 'hallway-dust-motes'
+    material.onBeforeCompile = shader => {
+      shader.uniforms.uTime = dustUniforms.uTime
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nattribute float aPhase;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\ntransformed.x += sin(uTime + aPhase) * 0.25;\ntransformed.y += sin(uTime * 1.3 + aPhase * 2.0) * 0.18;\ntransformed.z += cos(uTime * 0.8 + aPhase) * 0.3;',
+        )
+    }
+    const motes = new Points(geometry, material)
     motes.frustumCulled = false
     root.add(motes)
-    animateDust = time => {
-      const t = time * 0.00035
-      for (let i = 0; i < count; i += 1) {
-        const p = phase[i]
-        positions[i * 3] = base[i * 3] + Math.sin(t + p) * 0.25
-        positions[i * 3 + 1] = base[i * 3 + 1] + Math.sin(t * 1.3 + p * 2) * 0.18
-        positions[i * 3 + 2] = base[i * 3 + 2] + Math.cos(t * 0.8 + p) * 0.3
-      }
-      attribute.needsUpdate = true
-    }
   }
 
   /* ---------- 6. "Back to start" button on the end wall ---------- */
@@ -262,105 +326,135 @@ export function addHallwayEnhancements({
     ctx.fillText('BACK TO START ↑', 256, 66)
     backTextures[state] = toTexture(canvas)
   })
-  const backMaterial = mat(new THREE.MeshBasicMaterial({
+  const backMaterial = mat(new MeshBasicMaterial({
     map: backTextures.idle, transparent: true, depthWrite: false, toneMapped: false,
   }))
-  const backButton = new THREE.Mesh(geo(new THREE.PlaneGeometry(2.3, 0.575)), backMaterial)
+  const backButton = new Mesh(geo(new PlaneGeometry(2.3, 0.575)), backMaterial)
   backButton.position.set(0, backY, backZ)
   root.add(backButton)
 
-  const raycaster = new THREE.Raycaster()
-  const pointer = new THREE.Vector2()
+  const raycaster = new Raycaster()
+  const pointer = new Vector2()
   const backReachable = () => camera.position.z < -50
-  const hitsBack = event => {
-    if (!backReachable()) return false
-    const bounds = renderer.domElement.getBoundingClientRect()
+  const computeNdc = (clientX, clientY) => {
+    const bounds = readBounds()
     if (!bounds.width || !bounds.height) return false
     pointer.set(
-      ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
-      -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+      ((clientX - bounds.left) / bounds.width) * 2 - 1,
+      -((clientY - bounds.top) / bounds.height) * 2 + 1,
     )
+    return true
+  }
+  const hitsBackAt = (clientX, clientY) => {
+    if (!backReachable() || !computeNdc(clientX, clientY)) return false
     raycaster.setFromCamera(pointer, camera)
     return raycaster.intersectObject(backButton, false).length > 0
   }
+
   let backHover = false
-  const onBackMove = event => {
-    const hit = hitsBack(event)
+  let backPointerDirty = false
+  let backClientX = 0
+  let backClientY = 0
+  const setBackHover = hit => {
     if (hit === backHover) return
     backHover = hit
     backMaterial.map = backTextures[hit ? 'hover' : 'idle']
     renderer.domElement.style.cursor = hit ? 'pointer' : ''
   }
+  const onBackMove = event => {
+    backClientX = event.clientX
+    backClientY = event.clientY
+    backPointerDirty = true
+  }
+  const onBackLeave = () => {
+    backPointerDirty = false
+    setBackHover(false)
+  }
   const onBackClick = event => {
-    if (!hitsBack(event)) return
+    if (!hitsBackAt(event.clientX, event.clientY)) return
     const top = section.getBoundingClientRect().top + window.scrollY
     window.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' })
   }
-  renderer.domElement.addEventListener('pointermove', onBackMove)
+  renderer.domElement.addEventListener('pointermove', onBackMove, { passive: true })
+  renderer.domElement.addEventListener('pointerleave', onBackLeave, { passive: true })
   renderer.domElement.addEventListener('click', onBackClick)
 
   /* ---------- 7. parallax + poster-aware nav ---------- */
-  const aim = new THREE.Vector3()
+  const aim = new Vector3()
   const useParallax = finePointer && !reduceMotion
   let mx = 0
   let my = 0
   let px = 0
   let py = 0
   const onWindowPointer = event => {
-    const bounds = renderer.domElement.getBoundingClientRect()
+    const bounds = readBounds()
     if (!bounds.width || !bounds.height) return
-    mx = THREE.MathUtils.clamp(((event.clientX - bounds.left) / bounds.width) * 2 - 1, -1, 1)
-    my = THREE.MathUtils.clamp(((event.clientY - bounds.top) / bounds.height) * 2 - 1, -1, 1)
+    mx = MathUtils.clamp(((event.clientX - bounds.left) / bounds.width) * 2 - 1, -1, 1)
+    my = MathUtils.clamp(((event.clientY - bounds.top) / bounds.height) * 2 - 1, -1, 1)
   }
   if (useParallax) window.addEventListener('pointermove', onWindowPointer, { passive: true })
 
   const buttons = section ? [...section.querySelectorAll('.hallway-project-button')] : []
   const hint = section ? section.querySelector('.hallway-preview__hint') : null
+  const posterCenters = posters.map(poster => poster.z + 5)
   let lastNear = -2
   let lastState = ''
+  let lastSyncZ = NaN
+  let lastSyncFocused = null
   const syncNav = () => {
     const z = camera.position.z
+    const focused = Boolean(isFocused())
+    if (z === lastSyncZ && focused === lastSyncFocused) return
+    lastSyncZ = z
+    lastSyncFocused = focused
+
     let near = -1
-    posters.forEach((poster, index) => {
-      if (Math.abs(z - (poster.z + 5)) < 4.5) near = index
-    })
+    for (let i = 0; i < posterCenters.length; i += 1) {
+      if (Math.abs(z - posterCenters[i]) < 4.5) near = i
+    }
     if (near !== lastNear) {
       lastNear = near
-      buttons.forEach((button, index) => {
-        if (index === near) button.setAttribute('data-near', 'true')
-        else button.removeAttribute('data-near')
-      })
+      for (let i = 0; i < buttons.length; i += 1) {
+        if (i === near) buttons[i].setAttribute('data-near', 'true')
+        else buttons[i].removeAttribute('data-near')
+      }
     }
-    const state = isFocused() ? 'focused' : near >= 0 ? 'near' : z < -(L - 17) ? 'end' : z < -1 ? 'travel' : 'start'
+    const state = focused ? 'focused' : near >= 0 ? 'near' : z < -(L - 17) ? 'end' : z < -1 ? 'travel' : 'start'
     if (state !== lastState && hint) {
       lastState = state
       hint.textContent = HINTS[state]
     }
   }
 
-  const update = () => {
-    const targetX = useParallax && !isFocused() ? mx : 0
-    const targetY = useParallax && !isFocused() ? my : 0
+  const update = (now = performance.now()) => {
+    const focused = Boolean(isFocused())
+    const targetX = useParallax && !focused ? mx : 0
+    const targetY = useParallax && !focused ? my : 0
     px += (targetX - px) * PARALLAX_EASE
     py += (targetY - py) * PARALLAX_EASE
     aim.set(lookTarget.x + px * PARALLAX_X, lookTarget.y - py * PARALLAX_Y, lookTarget.z)
-    if (!reduceMotion) animateDust(performance.now())
+    if (!reduceMotion) dustUniforms.uTime.value = now * 0.00035
+    if (backPointerDirty) {
+      backPointerDirty = false
+      setBackHover(hitsBackAt(backClientX, backClientY))
+    }
     syncNav()
   }
 
   const dispose = () => {
     renderer.domElement.removeEventListener('pointermove', onBackMove)
+    renderer.domElement.removeEventListener('pointerleave', onBackLeave)
     renderer.domElement.removeEventListener('click', onBackClick)
     window.removeEventListener('pointermove', onWindowPointer)
-    buttons.forEach(button => button.removeAttribute('data-near'))
+    for (let i = 0; i < buttons.length; i += 1) buttons[i].removeAttribute('data-near')
     if (hint) hint.textContent = HINTS.start
     if (renderer.domElement.style.cursor === 'pointer' && backHover) renderer.domElement.style.cursor = ''
     hallway.remove(root)
     wallMaterial.map = null
     wallMaterial.needsUpdate = true
-    geometries.forEach(item => item.dispose())
-    materials.forEach(item => item.dispose())
-    textures.forEach(item => item.dispose())
+    for (let i = 0; i < geometries.length; i += 1) geometries[i].dispose()
+    for (let i = 0; i < materials.length; i += 1) materials[i].dispose()
+    for (let i = 0; i < textures.length; i += 1) textures[i].dispose()
   }
 
   return { aim, update, dispose }

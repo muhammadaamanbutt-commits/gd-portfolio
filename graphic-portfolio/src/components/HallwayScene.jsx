@@ -1,5 +1,35 @@
-import { useEffect, useRef, useState } from 'react'
-import * as THREE from 'three'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ACESFilmicToneMapping,
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  DataTexture,
+  DirectionalLight,
+  Euler,
+  Fog,
+  FrontSide,
+  Group,
+  HemisphereLight,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  PlaneGeometry,
+  PointLight,
+  Raycaster,
+  RGBAFormat,
+  Scene,
+  SpotLight,
+  SRGBColorSpace,
+  TextureLoader,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { addHallwayEnhancements } from './hallwayEnhancements'
@@ -12,6 +42,12 @@ const POSTERS = [
   { id: 'ferro-coffee', title: 'Ferro Coffee', image: '/assets/3.png', side: 'left', z: -55 },
 ]
 
+// Precompute numeric constants for the hot scroll-camera loop (avoids object lookups/closures per tick).
+const POSTER_CAMERA_DATA = POSTERS.map(poster => ({
+  side: poster.side === 'left' ? -1 : 1,
+  centerZ: poster.z + 5,
+}))
+
 // Everything here comes from the site's own palette: ash, parchment, maroon, crimson.
 const PALETTE = {
   ash: 0xcfc7be,
@@ -19,7 +55,6 @@ const PALETTE = {
   maroon: 0x5c0e16,
   crimson: 0xc81e2c,
   ember: 0x8a0f1c,       // poster hover glow (dark red)
-  // Architecture sits at or just below the site's ash so the hall is not glaring white.
   wall: 0xbfb6ab,
   floor: 0xb2a89d,
   ceiling: 0xcfc6bb,
@@ -27,32 +62,151 @@ const PALETTE = {
   reveal: 0xa89e93,      // deeper ash for rails and joints
   endWall: 0xd9d0c5,
   portal: 0xe0d5bb,
-  // Dark red lighting.
   lightRed: 0x8a0f1c,
   glowRed: 0x5c0e16,
 }
 
-// Overall brightness of the hall. Lower = darker and less white.
 const EXPOSURE = 0.92
 const FILL_LIGHT = 1.3
 const KEY_LIGHT = 0.9
 
-// How the camera leans toward a poster's wall as you walk past it.
-// Smaller values = calmer scrolling.
-const POSTER_DRIFT = 0.7        // sideways shift toward the wall (world units)
-const POSTER_LOOK = 1.1         // extra sideways aim so the poster stays in view
-const POSTER_REACH = 16         // how far before/after a poster the lean applies (larger = gentler)
+const POSTER_DRIFT = 0.7
+const POSTER_LOOK = 1.1
+const POSTER_REACH = 16
 
 function makeMaterial(color, roughness = 0.82, metalness = 0.02) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness })
+  return new MeshStandardMaterial({ color, roughness, metalness })
 }
 
-export default function HallwayScene({ onProjectSelect, onSceneReady }) {
+// Merge multiple static indexed geometries (with optional transforms & UV atlas slices) into one draw call.
+function mergeStaticGeometries(items, disposeSources = true) {
+  let vertexCount = 0
+  let indexCount = 0
+  for (let i = 0; i < items.length; i += 1) {
+    const g = items[i].geometry
+    vertexCount += g.attributes.position.count
+    indexCount += g.index ? g.index.count : g.attributes.position.count
+  }
+
+  const positions = new Float32Array(vertexCount * 3)
+  const normals = new Float32Array(vertexCount * 3)
+  const uvs = new Float32Array(vertexCount * 2)
+  const indices = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount)
+
+  const mat4 = new Matrix4()
+  const rotMat = new Matrix4()
+  const euler = new Euler()
+  const posVec = new Vector3()
+  const normVec = new Vector3()
+  let vOffset = 0
+  let iOffset = 0
+
+  for (let i = 0; i < items.length; i += 1) {
+    const { geometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, uvRect } = items[i]
+    const hasRot = Boolean(rx || ry || rz)
+    if (hasRot) {
+      euler.set(rx, ry, rz)
+      mat4.makeRotationFromEuler(euler)
+      rotMat.copy(mat4)
+    } else {
+      mat4.identity()
+    }
+    mat4.setPosition(x, y, z)
+
+    const posAttr = geometry.attributes.position
+    const normAttr = geometry.attributes.normal
+    const uvAttr = geometry.attributes.uv
+    const count = posAttr.count
+
+    for (let v = 0; v < count; v += 1) {
+      const dst3 = (vOffset + v) * 3
+      posVec.fromBufferAttribute(posAttr, v).applyMatrix4(mat4)
+      positions[dst3] = posVec.x
+      positions[dst3 + 1] = posVec.y
+      positions[dst3 + 2] = posVec.z
+
+      if (normAttr) {
+        normVec.fromBufferAttribute(normAttr, v)
+        if (hasRot) normVec.applyMatrix4(rotMat).normalize()
+        normals[dst3] = normVec.x
+        normals[dst3 + 1] = normVec.y
+        normals[dst3 + 2] = normVec.z
+      }
+
+      if (uvAttr) {
+        const dst2 = (vOffset + v) * 2
+        let u = uvAttr.getX(v)
+        let w = uvAttr.getY(v)
+        if (uvRect) {
+          u = uvRect[0] + u * (uvRect[2] - uvRect[0])
+          w = uvRect[1] + w * (uvRect[3] - uvRect[1])
+        }
+        uvs[dst2] = u
+        uvs[dst2 + 1] = w
+      }
+    }
+
+    if (geometry.index) {
+      const idx = geometry.index
+      for (let k = 0; k < idx.count; k += 1) {
+        indices[iOffset + k] = idx.getX(k) + vOffset
+      }
+      iOffset += idx.count
+    } else {
+      for (let k = 0; k < count; k += 1) {
+        indices[iOffset + k] = vOffset + k
+      }
+      iOffset += count
+    }
+    vOffset += count
+  }
+
+  if (disposeSources) {
+    const disposedSet = new Set()
+    for (let i = 0; i < items.length; i += 1) {
+      const g = items[i].geometry
+      if (!disposedSet.has(g)) {
+        disposedSet.add(g)
+        g.dispose()
+      }
+    }
+  }
+
+  const merged = new BufferGeometry()
+  merged.setAttribute('position', new BufferAttribute(positions, 3))
+  merged.setAttribute('normal', new BufferAttribute(normals, 3))
+  merged.setAttribute('uv', new BufferAttribute(uvs, 2))
+  merged.setIndex(new BufferAttribute(indices, 1))
+  merged.computeBoundingSphere()
+  return merged
+}
+
+// Create a PlaneGeometry whose UVs are sliced into a texture atlas rectangle [u0, v0, u1, v1].
+function makeSlicedPlaneGeometry(width, height, uvRect) {
+  const geometry = new PlaneGeometry(width, height)
+  const uv = geometry.attributes.uv
+  for (let i = 0; i < uv.count; i += 1) {
+    const u = uv.getX(i)
+    const v = uv.getY(i)
+    uv.setXY(i, uvRect[0] + u * (uvRect[2] - uvRect[0]), uvRect[1] + v * (uvRect[3] - uvRect[1]))
+  }
+  return geometry
+}
+
+const HallwayScene = memo(function HallwayScene({ onProjectSelect, onSceneReady }) {
   const sectionRef = useRef(null)
   const mountRef = useRef(null)
   const actionsRef = useRef(null)
   const [focusedId, setFocusedId] = useState(null)
   const progressRef = useRef(null)
+
+  // Keep latest callbacks in refs so parent prop identity changes never rebuild the WebGL context.
+  const onProjectSelectRef = useRef(onProjectSelect)
+  const onSceneReadyRef = useRef(onSceneReady)
+  useEffect(() => {
+    onProjectSelectRef.current = onProjectSelect
+    onSceneReadyRef.current = onSceneReady
+  }, [onProjectSelect, onSceneReady])
 
   useEffect(() => {
     const mount = mountRef.current
@@ -61,10 +215,12 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
 
     let renderer
     try {
-      renderer = new THREE.WebGLRenderer({
+      renderer = new WebGLRenderer({
         antialias: true,
         alpha: false,
-        powerPreference: 'high-performance',
+        stencil: false, // Unused in this scene; saves GPU framebuffer memory.
+        // 'default' avoids the ~0.5-1s hybrid-GPU dGPU wake-up stall on Windows laptops while keeping 60fps.
+        powerPreference: 'default',
       })
     } catch {
       mount.dataset.webgl = 'unavailable'
@@ -72,25 +228,33 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       return undefined
     }
 
-    const scene = new THREE.Scene()
-    scene.background = new THREE.Color(PALETTE.ash)
-    scene.fog = new THREE.Fog(PALETTE.ash, 38, 100)
+    const scene = new Scene()
+    scene.background = new Color(PALETTE.ash)
+    scene.fog = new Fog(PALETTE.ash, 38, 100)
 
-    const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 120)
+    const camera = new PerspectiveCamera(58, 1, 0.1, 120)
     camera.position.set(0, 0, 0)
-    const lookTarget = new THREE.Vector3(0, 0, -12)
+    const lookTarget = new Vector3(0, 0, -12)
 
+    const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
     renderer.shadowMap.enabled = false
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.outputColorSpace = SRGBColorSpace
+    renderer.toneMapping = ACESFilmicToneMapping
     renderer.toneMappingExposure = EXPOSURE
     renderer.domElement.className = 'hallway-canvas'
     renderer.domElement.setAttribute('aria-label', 'Interactive three-dimensional hallway. Scroll to travel through the gallery, or select a project below.')
     renderer.domElement.setAttribute('role', 'img')
     mount.appendChild(renderer.domElement)
 
-    // A narrower hall keeps the walls (and the posters on them) closer to you.
+    // Track disposable resources cleanly in dedicated lists (prevents leaks & redundant disposal).
+    const trackedGeometries = []
+    const trackedMaterials = []
+    const trackedTextures = []
+    const trackGeo = g => { trackedGeometries.push(g); return g }
+    const trackMat = m => { trackedMaterials.push(m); return m }
+    const trackTex = t => { trackedTextures.push(t); return t }
+
     const hallwayWidth = 8
     const hallwayHeight = 6
     const hallwayLength = 80
@@ -98,185 +262,175 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     const posterHeight = 4.5
     const corridorCenterZ = -hallwayLength / 2 + 5
 
-    const hallway = new THREE.Group()
+    const hallway = new Group()
     const posterGroups = []
     const posterMeshes = []
-    const posterMaterials = []
+    const imageMeshes = []
     const frameMaterials = []
     const spotLights = []
 
-    const wallMaterial = makeMaterial(PALETTE.wall, 0.94, 0)
-    const ceilingMaterial = makeMaterial(PALETTE.ceiling, 0.9, 0)
-    const floorMaterial = makeMaterial(PALETTE.floor, 0.82, 0.01)
+    const wallMaterial = trackMat(makeMaterial(PALETTE.wall, 0.94, 0))
+    const ceilingMaterial = trackMat(makeMaterial(PALETTE.ceiling, 0.9, 0))
+    const floorMaterial = trackMat(makeMaterial(PALETTE.floor, 0.82, 0.01))
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(hallwayWidth, hallwayLength), floorMaterial)
+    const floorCeilingGeometry = trackGeo(new PlaneGeometry(hallwayWidth, hallwayLength))
+    const floor = new Mesh(floorCeilingGeometry, floorMaterial)
     floor.rotation.x = -Math.PI / 2
     floor.position.set(0, -hallwayHeight / 2, corridorCenterZ)
-    floor.receiveShadow = true
     hallway.add(floor)
 
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(hallwayWidth, hallwayLength), ceilingMaterial)
+    const ceiling = new Mesh(floorCeilingGeometry, ceilingMaterial)
     ceiling.rotation.x = Math.PI / 2
     ceiling.position.set(0, hallwayHeight / 2, corridorCenterZ)
     hallway.add(ceiling)
 
-    const wallGeometry = new THREE.PlaneGeometry(hallwayLength, hallwayHeight)
-    const leftWall = new THREE.Mesh(wallGeometry, wallMaterial)
+    const wallGeometry = trackGeo(new PlaneGeometry(hallwayLength, hallwayHeight))
+    const leftWall = new Mesh(wallGeometry, wallMaterial)
     leftWall.rotation.y = Math.PI / 2
     leftWall.position.set(-hallwayWidth / 2, 0, corridorCenterZ)
     hallway.add(leftWall)
 
-    const rightWall = new THREE.Mesh(wallGeometry, wallMaterial)
+    const rightWall = new Mesh(wallGeometry, wallMaterial)
     rightWall.rotation.y = -Math.PI / 2
     rightWall.position.set(hallwayWidth / 2, 0, corridorCenterZ)
     hallway.add(rightWall)
 
-    // Subtle gallery architecture: continuous dado rails and evenly spaced
-    // shallow pilasters add rhythm without competing with the project artwork.
-    const revealMaterial = makeMaterial(PALETTE.reveal, 0.88, 0.015)
-    const brassMaterial = makeMaterial(PALETTE.trim, 0.55, 0.04)
-    const revealRailGeometry = new THREE.BoxGeometry(0.075, 0.055, hallwayLength - 2.2)
-    const upperRailGeometry = new THREE.BoxGeometry(0.07, 0.035, hallwayLength - 2.2)
-    const baseboardGeometry = new THREE.BoxGeometry(0.075, 0.14, hallwayLength - 2.2)
-    const pilasterGeometry = new THREE.BoxGeometry(0.11, 4.85, 0.13)
-    const pilasterInlayGeometry = new THREE.BoxGeometry(0.018, 4.55, 0.018)
-    const ceilingRevealGeometry = new THREE.BoxGeometry(0.028, 0.025, hallwayLength - 2.2)
-    const coveLightGeometry = new THREE.BoxGeometry(0.035, 0.012, hallwayLength - 3.2)
-    // Thin dark-red cove strips run the length of the ceiling edge.
-    const coveLightMaterial = new THREE.MeshBasicMaterial({ color: PALETTE.lightRed, toneMapped: false })
+    // Batch static architectural trims into 1 draw call per material instead of 40+ individual meshes.
+    const revealMaterial = trackMat(makeMaterial(PALETTE.reveal, 0.88, 0.015))
+    const brassMaterial = trackMat(makeMaterial(PALETTE.trim, 0.55, 0.04))
+    const coveLightMaterial = trackMat(new MeshBasicMaterial({ color: PALETTE.lightRed, toneMapped: false }))
+    const wallJointMaterial = trackMat(makeMaterial(PALETTE.reveal, 0.96, 0))
+    const innerFrameMaterial = trackMat(makeMaterial(PALETTE.reveal, 0.68, 0.08))
 
-    ;[-1, 1].forEach(side => {
-      const ceilingReveal = new THREE.Mesh(ceilingRevealGeometry, brassMaterial)
-      ceilingReveal.position.set(side * (hallwayWidth / 2 - 0.85), hallwayHeight / 2 - 0.035, corridorCenterZ)
-      hallway.add(ceilingReveal)
-      const coveLight = new THREE.Mesh(coveLightGeometry, coveLightMaterial)
-      coveLight.position.set(side * (hallwayWidth / 2 - 1.02), hallwayHeight / 2 - 0.075, corridorCenterZ)
-      hallway.add(coveLight)
-      const lowerRail = new THREE.Mesh(revealRailGeometry, revealMaterial)
-      lowerRail.position.set(side * (hallwayWidth / 2 - 0.035), -2.28, corridorCenterZ)
-      hallway.add(lowerRail)
+    const revealItems = []
+    const brassItems = []
+    const coveItems = []
+    const jointItems = []
 
-      // A restrained stone-toned skirting line grounds the wall without
-      // adding any objects in front of the project artwork.
-      const baseboard = new THREE.Mesh(baseboardGeometry, revealMaterial)
-      baseboard.position.set(side * (hallwayWidth / 2 - 0.045), -2.91, corridorCenterZ)
-      hallway.add(baseboard)
+    const revealRailGeometry = new BoxGeometry(0.075, 0.055, hallwayLength - 2.2)
+    const upperRailGeometry = new BoxGeometry(0.07, 0.035, hallwayLength - 2.2)
+    const baseboardGeometry = new BoxGeometry(0.075, 0.14, hallwayLength - 2.2)
+    const pilasterGeometry = new BoxGeometry(0.11, 4.85, 0.13)
+    const pilasterInlayGeometry = new BoxGeometry(0.018, 4.55, 0.018)
+    const ceilingRevealGeometry = new BoxGeometry(0.028, 0.025, hallwayLength - 2.2)
+    const coveLightGeometry = new BoxGeometry(0.035, 0.012, hallwayLength - 3.2)
+    const wallJointGeometry = new BoxGeometry(0.025, 3.95, 0.035)
+    const floorBorderGeometry = new BoxGeometry(0.018, 0.012, hallwayLength - 3.2)
+    const thresholdGeometry = new BoxGeometry(hallwayWidth - 0.55, 0.024, 0.045)
 
-      const upperRail = new THREE.Mesh(upperRailGeometry, brassMaterial)
-      upperRail.position.set(side * (hallwayWidth / 2 - 0.04), 2.28, corridorCenterZ)
-      hallway.add(upperRail)
+    const pilasterZs = [-5, -25, -45, -65]
+    const jointZs = [-10, -30, -50, -70]
+    for (let s = 0; s < 2; s += 1) {
+      const side = s === 0 ? -1 : 1
+      brassItems.push({ geometry: ceilingRevealGeometry, x: side * (hallwayWidth / 2 - 0.85), y: hallwayHeight / 2 - 0.035, z: corridorCenterZ })
+      coveItems.push({ geometry: coveLightGeometry, x: side * (hallwayWidth / 2 - 1.02), y: hallwayHeight / 2 - 0.075, z: corridorCenterZ })
+      revealItems.push({ geometry: revealRailGeometry, x: side * (hallwayWidth / 2 - 0.035), y: -2.28, z: corridorCenterZ })
+      revealItems.push({ geometry: baseboardGeometry, x: side * (hallwayWidth / 2 - 0.045), y: -2.91, z: corridorCenterZ })
+      brassItems.push({ geometry: upperRailGeometry, x: side * (hallwayWidth / 2 - 0.04), y: 2.28, z: corridorCenterZ })
+      revealItems.push({ geometry: floorBorderGeometry, x: side * (hallwayWidth / 2 - 0.28), y: -2.965, z: corridorCenterZ })
 
-      ;[-5, -25, -45, -65].forEach(z => {
-        const pilaster = new THREE.Mesh(pilasterGeometry, revealMaterial)
-        pilaster.position.set(side * (hallwayWidth / 2 - 0.045), 0, z)
-        hallway.add(pilaster)
+      for (let i = 0; i < pilasterZs.length; i += 1) {
+        const z = pilasterZs[i]
+        revealItems.push({ geometry: pilasterGeometry, x: side * (hallwayWidth / 2 - 0.045), y: 0, z })
+        brassItems.push({ geometry: pilasterInlayGeometry, x: side * (hallwayWidth / 2 - 0.105), y: 0, z })
+      }
+      for (let i = 0; i < jointZs.length; i += 1) {
+        jointItems.push({ geometry: wallJointGeometry, x: side * (hallwayWidth / 2 - 0.018), y: 0, z: jointZs[i] })
+      }
+    }
 
-        const inlay = new THREE.Mesh(pilasterInlayGeometry, brassMaterial)
-        inlay.position.set(side * (hallwayWidth / 2 - 0.105), 0, z)
-        hallway.add(inlay)
-      })
-    })
+    for (let i = 0; i < POSTERS.length; i += 1) {
+      const posterZ = POSTERS[i].z
+      brassItems.push({ geometry: thresholdGeometry, x: 0, y: -2.974, z: posterZ - 0.11 })
+      brassItems.push({ geometry: thresholdGeometry, x: 0, y: -2.974, z: posterZ + 0.11 })
+    }
 
-    // Fine vertical shadow joints break up the long plaster runs between bays.
-    const wallJointGeometry = new THREE.BoxGeometry(0.025, 3.95, 0.035)
-    const wallJointMaterial = makeMaterial(PALETTE.reveal, 0.96, 0)
-    ;[-1, 1].forEach(side => {
-      ;[-10, -30, -50, -70].forEach(z => {
-        const joint = new THREE.Mesh(wallJointGeometry, wallJointMaterial)
-        joint.position.set(side * (hallwayWidth / 2 - 0.018), 0, z)
-        hallway.add(joint)
-      })
-    })
+    const portalZ = -hallwayLength + 5.30
+    const portalSideGeometry = new BoxGeometry(0.09, 5.15, 0.12)
+    const portalTopGeometry = new BoxGeometry(6.65, 0.09, 0.12)
+    const portalBottomGeometry = new BoxGeometry(6.65, 0.09, 0.12)
+    brassItems.push({ geometry: portalSideGeometry, x: -3.25, y: 0.08, z: portalZ })
+    brassItems.push({ geometry: portalSideGeometry, x: 3.25, y: 0.08, z: portalZ })
+    brassItems.push({ geometry: portalTopGeometry, x: 0, y: 2.61, z: portalZ })
+    revealItems.push({ geometry: portalBottomGeometry, x: 0, y: -2.45, z: portalZ })
 
-    // A neutral radial glow texture. Each light tints it with its own colour,
-    // so the same texture serves the red washes, halos, floor pools and dust.
+    const innerZ = portalZ + 0.055
+    const innerSideGeometry = new BoxGeometry(0.035, 4.72, 0.075)
+    const innerEdgeGeometry = new BoxGeometry(6.12, 0.035, 0.075)
+    const innerFrameMesh = new Mesh(
+      trackGeo(mergeStaticGeometries([
+        { geometry: innerSideGeometry, x: -3.02, y: 0.08, z: innerZ },
+        { geometry: innerSideGeometry, x: 3.02, y: 0.08, z: innerZ },
+        { geometry: innerEdgeGeometry, x: 0, y: 2.42, z: innerZ },
+        { geometry: innerEdgeGeometry, x: 0, y: -2.26, z: innerZ },
+      ])),
+      innerFrameMaterial,
+    )
+
+    const revealMesh = new Mesh(trackGeo(mergeStaticGeometries(revealItems)), revealMaterial)
+    const brassMesh = new Mesh(trackGeo(mergeStaticGeometries(brassItems)), brassMaterial)
+    const coveMesh = new Mesh(trackGeo(mergeStaticGeometries(coveItems)), coveLightMaterial)
+    const jointMesh = new Mesh(trackGeo(mergeStaticGeometries(jointItems)), wallJointMaterial)
+    hallway.add(revealMesh, brassMesh, coveMesh, jointMesh, innerFrameMesh)
+
+    // 256x256 radial glow texture (4x smaller than 512x512; bilinear filtering keeps gradient identical).
     const glowCanvas = document.createElement('canvas')
-    glowCanvas.width = 512
-    glowCanvas.height = 512
+    glowCanvas.width = 256
+    glowCanvas.height = 256
     const glowContext = glowCanvas.getContext('2d')
-    const radialGlow = glowContext.createRadialGradient(256, 256, 24, 256, 256, 250)
+    const radialGlow = glowContext.createRadialGradient(128, 128, 12, 128, 128, 125)
     radialGlow.addColorStop(0, 'rgba(255, 255, 255, 0.72)')
     radialGlow.addColorStop(0.55, 'rgba(255, 255, 255, 0.22)')
     radialGlow.addColorStop(1, 'rgba(255, 255, 255, 0)')
     glowContext.fillStyle = radialGlow
-    glowContext.fillRect(0, 0, 512, 512)
-    const glowTexture = new THREE.CanvasTexture(glowCanvas)
-    // A soft dusty-red wash gives the destination wall a gentle sense of depth.
-    const glowMaterial = new THREE.MeshBasicMaterial({ map: glowTexture, color: 0xc79a98, transparent: true, depthWrite: false, toneMapped: false })
-    posterMaterials.push(glowMaterial)
-    const portalHalo = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 5.2), glowMaterial)
+    glowContext.fillRect(0, 0, 256, 256)
+    const glowTexture = trackTex(new CanvasTexture(glowCanvas))
+
+    const glowMaterial = trackMat(new MeshBasicMaterial({
+      map: glowTexture, color: 0xc79a98, transparent: true, depthWrite: false, toneMapped: false,
+    }))
+    const portalHalo = new Mesh(trackGeo(new PlaneGeometry(7.2, 5.2)), glowMaterial)
     portalHalo.position.set(0, 0.08, -hallwayLength + 5.31)
     hallway.add(portalHalo)
 
-    // Soft, diffuse pools of dark red light sit on the floor beneath each artwork.
-    // They are transparent overlays rather than shadow maps, keeping the scene
-    // atmospheric without adding a costly real-time shadow pass.
-    const floorGlowMaterial = new THREE.MeshBasicMaterial({
+    // Merge the 3 floor glow pools into 1 draw call and use FrontSide (always viewed from above).
+    const floorGlowMaterial = trackMat(new MeshBasicMaterial({
       map: glowTexture,
       color: PALETTE.glowRed,
       transparent: true,
       opacity: 0.24,
       depthWrite: false,
       toneMapped: false,
-      side: THREE.DoubleSide,
-    })
-    posterMaterials.push(floorGlowMaterial)
-    POSTERS.forEach(poster => {
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 5.8), floorGlowMaterial)
-      pool.rotation.x = -Math.PI / 2
-      pool.position.set(0, -2.958, poster.z + 0.45)
-      hallway.add(pool)
-    })
+      side: FrontSide,
+    }))
+    const floorPoolGeometry = new PlaneGeometry(3.9, 5.8)
+    const floorGlowMesh = new Mesh(
+      trackGeo(mergeStaticGeometries(
+        POSTERS.map(poster => ({
+          geometry: floorPoolGeometry,
+          x: 0,
+          y: -2.958,
+          z: poster.z + 0.45,
+          rx: -Math.PI / 2,
+        })),
+      )),
+      floorGlowMaterial,
+    )
+    hallway.add(floorGlowMesh)
 
-    // A quiet destination at the end of the corridor: a plaster portal,
-    // restrained reveal and a typographic signature.
-    const endWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(hallwayWidth, hallwayHeight),
-      makeMaterial(PALETTE.endWall, 0.96, 0),
+    const endWall = new Mesh(
+      trackGeo(new PlaneGeometry(hallwayWidth, hallwayHeight)),
+      trackMat(makeMaterial(PALETTE.endWall, 0.96, 0)),
     )
     endWall.position.set(0, 0, -hallwayLength + 5.15)
     hallway.add(endWall)
 
-    const portalBacking = new THREE.Mesh(
-      new THREE.PlaneGeometry(6.8, 4.95),
-      makeMaterial(PALETTE.portal, 0.94, 0),
+    const portalBacking = new Mesh(
+      trackGeo(new PlaneGeometry(6.8, 4.95)),
+      trackMat(makeMaterial(PALETTE.portal, 0.94, 0)),
     )
     portalBacking.position.set(0, 0.08, -hallwayLength + 5.28)
     hallway.add(portalBacking)
-
-    const portalOuter = new THREE.Group()
-    portalOuter.position.z = -hallwayLength + 5.30
-    const portalSideGeometry = new THREE.BoxGeometry(0.09, 5.15, 0.12)
-    const portalTopGeometry = new THREE.BoxGeometry(6.65, 0.09, 0.12)
-    const portalBottomGeometry = new THREE.BoxGeometry(6.65, 0.09, 0.12)
-    ;[-3.25, 3.25].forEach(x => {
-      const side = new THREE.Mesh(portalSideGeometry, brassMaterial)
-      side.position.set(x, 0.08, 0)
-      portalOuter.add(side)
-    })
-    const portalTop = new THREE.Mesh(portalTopGeometry, brassMaterial)
-    portalTop.position.set(0, 2.61, 0)
-    portalOuter.add(portalTop)
-    const portalBottom = new THREE.Mesh(portalBottomGeometry, revealMaterial)
-    portalBottom.position.set(0, -2.45, 0)
-    portalOuter.add(portalBottom)
-    hallway.add(portalOuter)
-
-    // A second, finer inset line makes the portal read as a crafted niche.
-    const innerFrameMaterial = makeMaterial(PALETTE.reveal, 0.68, 0.08)
-    const innerSideGeometry = new THREE.BoxGeometry(0.035, 4.72, 0.075)
-    const innerEdgeGeometry = new THREE.BoxGeometry(6.12, 0.035, 0.075)
-    ;[-3.02, 3.02].forEach(x => {
-      const side = new THREE.Mesh(innerSideGeometry, innerFrameMaterial)
-      side.position.set(x, 0.08, 0.055)
-      portalOuter.add(side)
-    })
-    const innerTop = new THREE.Mesh(innerEdgeGeometry, innerFrameMaterial)
-    innerTop.position.set(0, 2.42, 0.055)
-    portalOuter.add(innerTop)
-    const innerBottom = new THREE.Mesh(innerEdgeGeometry, innerFrameMaterial)
-    innerBottom.position.set(0, -2.26, 0.055)
-    portalOuter.add(innerBottom)
 
     const signatureCanvas = document.createElement('canvas')
     signatureCanvas.width = 1024
@@ -297,162 +451,219 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     signatureContext.fillStyle = '#d93829'
     signatureContext.font = '700 26px Arial, sans-serif'
     signatureContext.fillText('GET IN TOUCH  ↗', 512, 440)
-    const signatureTexture = new THREE.CanvasTexture(signatureCanvas)
-    signatureTexture.colorSpace = THREE.SRGBColorSpace
-    const signatureMaterial = new THREE.MeshBasicMaterial({
+    const signatureTexture = trackTex(new CanvasTexture(signatureCanvas))
+    signatureTexture.colorSpace = SRGBColorSpace
+    signatureTexture.anisotropy = maxAnisotropy
+    const signatureMaterial = trackMat(new MeshBasicMaterial({
       map: signatureTexture,
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-    posterMaterials.push(signatureMaterial)
-    const signature = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 2.25), signatureMaterial)
+      side: FrontSide,
+    }))
+    const signature = new Mesh(trackGeo(new PlaneGeometry(4.5, 2.25)), signatureMaterial)
     signature.position.set(0, 0.1, -hallwayLength + 5.32)
     hallway.add(signature)
 
-    scene.add(hallway)
-
-    // Neutral ash fill light (no brown bounce), plus a soft dark-red glow at the far end.
-    const ambient = new THREE.HemisphereLight(0xf3eee8, PALETTE.ash, FILL_LIGHT)
-    scene.add(ambient)
-    const keyLight = new THREE.DirectionalLight(0xfff4ea, KEY_LIGHT)
-    keyLight.position.set(-2, 5.5, 3)
-    scene.add(keyLight)
-    const portalGlow = new THREE.PointLight(PALETTE.glowRed, 5, 17, 2)
-    portalGlow.position.set(0, 1.35, -69)
-    scene.add(portalGlow)
-
-    const posterGeometry = new THREE.PlaneGeometry(posterWidth, posterHeight)
-    const frameRailWidth = 0.07
-    const frameDepth = 0.065
-    const frameSideGeometry = new THREE.BoxGeometry(frameRailWidth, posterHeight + frameRailWidth, frameDepth)
-    const frameEdgeGeometry = new THREE.BoxGeometry(posterWidth + frameRailWidth * 2, frameRailWidth, frameDepth)
-    const framePinstripeSideGeometry = new THREE.BoxGeometry(0.016, posterHeight + 0.045, 0.012)
-    const framePinstripeEdgeGeometry = new THREE.BoxGeometry(posterWidth + 0.045, 0.016, 0.012)
-    const floorBorderGeometry = new THREE.BoxGeometry(0.018, 0.012, hallwayLength - 3.2)
-    // Paired floor inlays mark each exhibition threshold with a
-    // restrained architectural cue visible as the visitor moves forward.
-    const thresholdGeometry = new THREE.BoxGeometry(hallwayWidth - 0.55, 0.024, 0.045)
-    ;[-1, 1].forEach(side => {
-      const floorBorder = new THREE.Mesh(floorBorderGeometry, revealMaterial)
-      floorBorder.position.set(side * (hallwayWidth / 2 - 0.28), -2.965, corridorCenterZ)
-      hallway.add(floorBorder)
-    })
-    POSTERS.forEach(poster => {
-      ;[-0.11, 0.11].forEach(offset => {
-        const threshold = new THREE.Mesh(thresholdGeometry, brassMaterial)
-        threshold.position.set(0, -2.974, poster.z + offset)
-        hallway.add(threshold)
-      })
-    })
-
-    // Recessed ceiling luminaires mark each exhibition bay. Slim parchment
-    // housings and dark-red glowing lenses echo the cove strips and downlights.
-    const fixtureHousingGeometry = new THREE.BoxGeometry(1.35, 0.055, 0.42)
-    const fixtureLensGeometry = new THREE.BoxGeometry(1.17, 0.018, 0.29)
-    const fixtureHousingMaterial = makeMaterial(PALETTE.trim, 0.5, 0.05)
-    const fixtureLensMaterial = new THREE.MeshStandardMaterial({
+    // Batch the 3 ceiling luminaires into 2 draw calls (housings + glowing lenses).
+    const fixtureHousingMaterial = trackMat(makeMaterial(PALETTE.trim, 0.5, 0.05))
+    const fixtureLensMaterial = trackMat(new MeshStandardMaterial({
       color: 0xb98a8a,
       emissive: PALETTE.lightRed,
       emissiveIntensity: 0.9,
       roughness: 0.48,
       metalness: 0.04,
-    })
-    POSTERS.forEach(poster => {
-      const fixture = new THREE.Group()
-      fixture.position.set(0, hallwayHeight / 2 - 0.055, poster.z + 1.6)
-      const housing = new THREE.Mesh(fixtureHousingGeometry, fixtureHousingMaterial)
-      fixture.add(housing)
-      const lens = new THREE.Mesh(fixtureLensGeometry, fixtureLensMaterial)
-      lens.position.y = -0.036
-      fixture.add(lens)
-      hallway.add(fixture)
-    })
+    }))
+    const fixtureHousingGeometry = new BoxGeometry(1.35, 0.055, 0.42)
+    const fixtureLensGeometry = new BoxGeometry(1.17, 0.018, 0.29)
+    const fixtureHousings = new Mesh(
+      trackGeo(mergeStaticGeometries(
+        POSTERS.map(poster => ({
+          geometry: fixtureHousingGeometry,
+          x: 0,
+          y: hallwayHeight / 2 - 0.055,
+          z: poster.z + 1.6,
+        })),
+      )),
+      fixtureHousingMaterial,
+    )
+    const fixtureLenses = new Mesh(
+      trackGeo(mergeStaticGeometries(
+        POSTERS.map(poster => ({
+          geometry: fixtureLensGeometry,
+          x: 0,
+          y: hallwayHeight / 2 - 0.091,
+          z: poster.z + 1.6,
+        })),
+      )),
+      fixtureLensMaterial,
+    )
+    hallway.add(fixtureHousings, fixtureLenses)
 
-    const textureLoader = new THREE.TextureLoader()
+    scene.add(hallway)
+
+    const ambient = new HemisphereLight(0xf3eee8, PALETTE.ash, FILL_LIGHT)
+    const keyLight = new DirectionalLight(0xfff4ea, KEY_LIGHT)
+    keyLight.position.set(-2, 5.5, 3)
+    const portalGlow = new PointLight(PALETTE.glowRed, 5, 17, 2)
+    portalGlow.position.set(0, 1.35, -69)
+    scene.add(ambient, keyLight, portalGlow)
+
+    // Share one merged frame geometry and one merged pinstripe geometry across all 3 posters (24 -> 6 meshes).
+    const posterGeometry = trackGeo(new PlaneGeometry(posterWidth, posterHeight))
+    const frameRailWidth = 0.07
+    const frameDepth = 0.065
+    const frameSideGeometry = new BoxGeometry(frameRailWidth, posterHeight + frameRailWidth, frameDepth)
+    const frameEdgeGeometry = new BoxGeometry(posterWidth + frameRailWidth * 2, frameRailWidth, frameDepth)
+    const sharedFrameGeometry = trackGeo(mergeStaticGeometries([
+      { geometry: frameSideGeometry, x: -(posterWidth / 2 + frameRailWidth / 2) },
+      { geometry: frameSideGeometry, x: posterWidth / 2 + frameRailWidth / 2 },
+      { geometry: frameEdgeGeometry, y: posterHeight / 2 + frameRailWidth / 2 },
+      { geometry: frameEdgeGeometry, y: -(posterHeight / 2 + frameRailWidth / 2) },
+    ]))
+
+    const pinZ = frameDepth / 2 + 0.006
+    const framePinstripeSideGeometry = new BoxGeometry(0.016, posterHeight + 0.045, 0.012)
+    const framePinstripeEdgeGeometry = new BoxGeometry(posterWidth + 0.045, 0.016, 0.012)
+    const sharedPinstripeGeometry = trackGeo(mergeStaticGeometries([
+      { geometry: framePinstripeSideGeometry, x: -(posterWidth / 2 + frameRailWidth / 2), z: pinZ },
+      { geometry: framePinstripeSideGeometry, x: posterWidth / 2 + frameRailWidth / 2, z: pinZ },
+      { geometry: framePinstripeEdgeGeometry, y: posterHeight / 2 + frameRailWidth / 2, z: pinZ },
+      { geometry: framePinstripeEdgeGeometry, y: -(posterHeight / 2 + frameRailWidth / 2), z: pinZ },
+    ]))
+
+    // Pack all 3 poster labels into a single 1024x512 atlas texture (1 material & 1 texture instead of 3).
+    const labelAtlasCanvas = document.createElement('canvas')
+    labelAtlasCanvas.width = 1024
+    labelAtlasCanvas.height = 512
+    const labelCtx = labelAtlasCanvas.getContext('2d')
+    labelCtx.fillStyle = '#f3e2b8'
+    labelCtx.fillRect(0, 0, 1024, 512)
+    labelCtx.textBaseline = 'middle'
+    const labelUvRects = []
+    for (let index = 0; index < POSTERS.length; index += 1) {
+      const yOffset = 8 + index * 168
+      labelCtx.textAlign = 'left'
+      labelCtx.fillStyle = '#5c0e16'
+      labelCtx.font = '700 48px Arial, sans-serif'
+      labelCtx.fillText(`0${index + 1}  /  ${POSTERS[index].title.toUpperCase()}`, 42, yOffset + 75)
+      labelCtx.textAlign = 'right'
+      labelCtx.fillStyle = '#c81e2c'
+      labelCtx.font = '700 30px Arial, sans-serif'
+      labelCtx.fillText('VIEW PROJECT  ↗', 982, yOffset + 75)
+      labelUvRects.push([0, 1 - (yOffset + 150) / 512, 1, 1 - yOffset / 512])
+    }
+    const labelAtlasTexture = trackTex(new CanvasTexture(labelAtlasCanvas))
+    labelAtlasTexture.colorSpace = SRGBColorSpace
+    labelAtlasTexture.anisotropy = maxAnisotropy
+    const labelMaterial = trackMat(new MeshBasicMaterial({
+      map: labelAtlasTexture,
+      transparent: false,
+      side: FrontSide,
+    }))
+
+    // Pack all 3 wayfinding plaques into one 768x768 atlas & merge into 1 static mesh (3 draw calls -> 1).
+    const plaqueAtlasCanvas = document.createElement('canvas')
+    plaqueAtlasCanvas.width = 768
+    plaqueAtlasCanvas.height = 768
+    const plaqueCtx = plaqueAtlasCanvas.getContext('2d')
+    plaqueCtx.fillStyle = '#f3e2b8'
+    plaqueCtx.fillRect(0, 0, 768, 768)
+    plaqueCtx.textBaseline = 'middle'
+    plaqueCtx.lineWidth = 5
+    plaqueCtx.strokeStyle = '#5c0e16'
+    const plaqueSourceGeo = new PlaneGeometry(1.55, 0.48)
+    const plaqueMergeItems = []
+    for (let index = 0; index < POSTERS.length; index += 1) {
+      const poster = POSTERS[index]
+      const yOffset = 8 + index * 256
+      plaqueCtx.strokeRect(8, yOffset + 8, 752, 224)
+      plaqueCtx.fillStyle = '#d93829'
+      plaqueCtx.font = '700 92px Arial, sans-serif'
+      plaqueCtx.fillText(`0${index + 1}`, 38, yOffset + 122)
+      plaqueCtx.fillStyle = '#5c0e16'
+      plaqueCtx.font = '700 42px Arial, sans-serif'
+      plaqueCtx.fillText(poster.title.toUpperCase(), 210, yOffset + 122)
+
+      const side = poster.side === 'left' ? -1 : 1
+      plaqueMergeItems.push({
+        geometry: plaqueSourceGeo,
+        x: side * (hallwayWidth / 2 - 0.075),
+        y: 1.82,
+        z: poster.z + 2.8,
+        ry: side === -1 ? Math.PI / 2 : -Math.PI / 2,
+        uvRect: [0, 1 - (yOffset + 240) / 768, 1, 1 - yOffset / 768],
+      })
+    }
+    const plaqueAtlasTexture = trackTex(new CanvasTexture(plaqueAtlasCanvas))
+    plaqueAtlasTexture.colorSpace = SRGBColorSpace
+    plaqueAtlasTexture.anisotropy = maxAnisotropy
+    const plaqueMaterial = trackMat(new MeshBasicMaterial({
+      map: plaqueAtlasTexture,
+      side: FrontSide,
+      toneMapped: false,
+    }))
+    const plaqueMesh = new Mesh(trackGeo(mergeStaticGeometries(plaqueMergeItems)), plaqueMaterial)
+    hallway.add(plaqueMesh)
+
+    // 1x1 white placeholder pre-compiles the USE_MAP shader upfront so async PNG loads cause zero shader-compile stutter.
+    const placeholderTexture = trackTex(new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat))
+    placeholderTexture.colorSpace = SRGBColorSpace
+    placeholderTexture.needsUpdate = true
+
+    const textureLoader = new TextureLoader()
     let disposed = false
     let focusedPoster = null
     let focusTween = null
     let activePoster = null
-    let lastPointer = new THREE.Vector2()
-    const raycaster = new THREE.Raycaster()
+    const lastPointer = new Vector2()
+    const raycaster = new Raycaster()
 
     POSTERS.forEach((poster, index) => {
       const isLeft = poster.side === 'left'
       const x = isLeft ? -hallwayWidth / 2 + 0.11 : hallwayWidth / 2 - 0.11
-      const group = new THREE.Group()
+      const group = new Group()
       group.position.set(x, 0, poster.z)
       group.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2
       group.userData.projectId = poster.id
+      group.userData.posterIndex = index
 
-      const frameMaterial = makeMaterial(PALETTE.parchment, 0.38, 0.08)
+      const frameMaterial = trackMat(makeMaterial(PALETTE.parchment, 0.38, 0.08))
       frameMaterials.push(frameMaterial)
-      // Four narrow rails form a true picture frame rather than a solid panel.
-      const frameLeft = new THREE.Mesh(frameSideGeometry, frameMaterial)
-      frameLeft.position.x = -(posterWidth / 2 + frameRailWidth / 2)
-      group.add(frameLeft)
-      const frameRight = new THREE.Mesh(frameSideGeometry, frameMaterial)
-      frameRight.position.x = posterWidth / 2 + frameRailWidth / 2
-      group.add(frameRight)
-      const frameTop = new THREE.Mesh(frameEdgeGeometry, frameMaterial)
-      frameTop.position.y = posterHeight / 2 + frameRailWidth / 2
-      group.add(frameTop)
-      const frameBottom = new THREE.Mesh(frameEdgeGeometry, frameMaterial)
-      frameBottom.position.y = -(posterHeight / 2 + frameRailWidth / 2)
-      group.add(frameBottom)
-      // Fine pinstripes catch light on the outer face of each frame.
-      const pinLeft = new THREE.Mesh(framePinstripeSideGeometry, brassMaterial)
-      pinLeft.position.set(-(posterWidth / 2 + frameRailWidth / 2), 0, frameDepth / 2 + 0.006)
-      group.add(pinLeft)
-      const pinRight = new THREE.Mesh(framePinstripeSideGeometry, brassMaterial)
-      pinRight.position.set(posterWidth / 2 + frameRailWidth / 2, 0, frameDepth / 2 + 0.006)
-      group.add(pinRight)
-      const pinTop = new THREE.Mesh(framePinstripeEdgeGeometry, brassMaterial)
-      pinTop.position.set(0, posterHeight / 2 + frameRailWidth / 2, frameDepth / 2 + 0.006)
-      group.add(pinTop)
-      const pinBottom = new THREE.Mesh(framePinstripeEdgeGeometry, brassMaterial)
-      pinBottom.position.set(0, -(posterHeight / 2 + frameRailWidth / 2), frameDepth / 2 + 0.006)
-      group.add(pinBottom)
+      const frameMesh = new Mesh(sharedFrameGeometry, frameMaterial)
+      const pinstripeMesh = new Mesh(sharedPinstripeGeometry, brassMaterial)
+      group.add(frameMesh, pinstripeMesh)
 
-      const imageMaterial = new THREE.MeshStandardMaterial({
+      const imageMaterial = trackMat(new MeshStandardMaterial({
         color: 0xffffff,
+        map: placeholderTexture,
         roughness: 0.72,
         metalness: 0,
-        side: THREE.FrontSide,
-      })
-      posterMaterials.push(imageMaterial)
-      const imagePlane = new THREE.Mesh(posterGeometry, imageMaterial)
+        side: FrontSide,
+      }))
+      const imagePlane = new Mesh(posterGeometry, imageMaterial)
       imagePlane.position.z = 0.091
       imagePlane.userData.projectId = poster.id
       imagePlane.userData.posterIndex = index
       group.add(imagePlane)
       posterMeshes.push(imagePlane)
+      imageMeshes.push(imagePlane)
 
-      const labelCanvas = document.createElement('canvas')
-      labelCanvas.width = 1024
-      labelCanvas.height = 150
-      const labelContext = labelCanvas.getContext('2d')
-      labelContext.fillStyle = '#f3e2b8'
-      labelContext.fillRect(0, 0, labelCanvas.width, labelCanvas.height)
-      labelContext.fillStyle = '#5c0e16'
-      labelContext.font = '700 48px Arial, sans-serif'
-      labelContext.textBaseline = 'middle'
-      labelContext.fillText(`0${index + 1}  /  ${poster.title.toUpperCase()}`, 42, 75)
-      labelContext.textAlign = 'right'
-      labelContext.fillStyle = '#c81e2c'
-      labelContext.font = '700 30px Arial, sans-serif'
-      labelContext.fillText('VIEW PROJECT  ↗', 982, 75)
-      const labelTexture = new THREE.CanvasTexture(labelCanvas)
-      labelTexture.colorSpace = THREE.SRGBColorSpace
-      const labelMaterial = new THREE.MeshBasicMaterial({ map: labelTexture, transparent: true, side: THREE.DoubleSide })
-      posterMaterials.push(labelMaterial)
-      const labelPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 0.38), labelMaterial)
+      const labelPlane = new Mesh(
+        trackGeo(makeSlicedPlaneGeometry(2.55, 0.38, labelUvRects[index])),
+        labelMaterial,
+      )
       labelPlane.position.set(0, -2.55, 0.105)
       labelPlane.userData.projectId = poster.id
       labelPlane.userData.posterIndex = index
       group.add(labelPlane)
       posterMeshes.push(labelPlane)
 
+      // Child transforms inside posterGroup are fixed relative to the group; only group.scale animates.
+      group.updateMatrixWorld(true)
+      frameMesh.matrixAutoUpdate = false
+      pinstripeMesh.matrixAutoUpdate = false
+      imagePlane.matrixAutoUpdate = false
+      labelPlane.matrixAutoUpdate = false
 
       scene.add(group)
       posterGroups.push(group)
@@ -462,62 +673,41 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
           texture.dispose()
           return
         }
-        texture.colorSpace = THREE.SRGBColorSpace
-        texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
+        texture.colorSpace = SRGBColorSpace
+        texture.anisotropy = maxAnisotropy
+        trackTex(texture)
         imageMaterial.map = texture
-        imageMaterial.needsUpdate = true
+        // Refresh the canvas immediately if idle/offscreen so posters are already painted when scrolled into view.
+        if (!framePending && !document.hidden) renderer.render(scene, camera)
       }, undefined, () => {
         if (!disposed) {
+          imageMaterial.map = null
           imageMaterial.color.set(index === 1 ? PALETTE.parchment : PALETTE.crimson)
+          imageMaterial.needsUpdate = true
         }
       })
 
-      // Poster spotlights stay neutral white so the artwork keeps its true colours.
-      const spot = new THREE.SpotLight(0xfff8f2, 42, 15, Math.PI / 5.5, 0.58, 1.4)
+      const spot = new SpotLight(0xfff8f2, 42, 15, Math.PI / 5.5, 0.58, 1.4)
       spot.position.set(isLeft ? -1.8 : 1.8, 2.72, poster.z + 1.9)
       spot.target = group
-      scene.add(spot, spot.target)
+      spot.updateMatrixWorld(true)
+      spot.matrixAutoUpdate = false
+      scene.add(spot)
       spotLights.push(spot)
     })
 
-    // Small numbered wayfinding plaques sit just before each project bay.
-    // Their parchment face, maroon border and red index echo the HUD.
-    POSTERS.forEach((poster, index) => {
-      const plaqueCanvas = document.createElement('canvas')
-      plaqueCanvas.width = 768
-      plaqueCanvas.height = 240
-      const ctx = plaqueCanvas.getContext('2d')
-      ctx.fillStyle = '#f3e2b8'
-      ctx.fillRect(0, 0, 768, 240)
-      ctx.strokeStyle = '#5c0e16'
-      ctx.lineWidth = 5
-      ctx.strokeRect(8, 8, 752, 224)
-      ctx.fillStyle = '#d93829'
-      ctx.font = '700 92px Arial, sans-serif'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(`0${index + 1}`, 38, 122)
-      ctx.fillStyle = '#5c0e16'
-      ctx.font = '700 42px Arial, sans-serif'
-      ctx.fillText(poster.title.toUpperCase(), 210, 122)
-      const plaqueTexture = new THREE.CanvasTexture(plaqueCanvas)
-      plaqueTexture.colorSpace = THREE.SRGBColorSpace
-      const plaqueMaterial = new THREE.MeshBasicMaterial({
-        map: plaqueTexture,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      })
-      posterMaterials.push(plaqueMaterial)
-      const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 0.48), plaqueMaterial)
-      const side = poster.side === 'left' ? -1 : 1
-      plaque.position.set(side * (hallwayWidth / 2 - 0.075), 1.82, poster.z + 2.8)
-      plaque.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2
-      hallway.add(plaque)
-    })
+    // Cache canvas bounding rect and invalidate only on resize or scroll (eliminates forced layouts in pointermove).
+    let cachedBounds = null
+    let boundsDirty = true
+    const getBounds = () => {
+      if (boundsDirty || !cachedBounds) {
+        cachedBounds = renderer.domElement.getBoundingClientRect()
+        boundsDirty = false
+      }
+      return cachedBounds
+    }
 
-    // Additive features from hallwayEnhancements.js: soft plaster, dark red sconces
-    // and downlights, drifting dust, a "Back to start" button, mouse parallax,
-    // and nav pills that follow the poster you are at. enhancements.dispose()
-    // removes it all.
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const enhancements = addHallwayEnhancements({
       renderer,
       camera,
@@ -536,24 +726,29 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       glowTexture,
       wallMaterial,
       isFocused: () => Boolean(focusedPoster),
+      getBounds,
+      prefersReducedMotion,
+      isFinePointer: true,
     })
 
-    const updatePointer = event => {
-      const bounds = renderer.domElement.getBoundingClientRect()
-      if (!bounds.width || !bounds.height) return
-      lastPointer.set(
-        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
-        -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
-      )
-    }
+    // Freeze all static transforms across hallway + lights so Three.js skips ~85+ matrix recomputations every frame.
+    hallway.updateMatrixWorld(true)
+    hallway.traverse(object => {
+      object.matrixAutoUpdate = false
+    })
+    ambient.updateMatrixWorld(true)
+    ambient.matrixAutoUpdate = false
+    keyLight.updateMatrixWorld(true)
+    keyLight.matrixAutoUpdate = false
+    portalGlow.updateMatrixWorld(true)
+    portalGlow.matrixAutoUpdate = false
 
     const setHover = nextMesh => {
-      const nextGroup = nextMesh
-        ? posterGroups.find(group => group.userData.projectId === nextMesh.userData.projectId)
-        : null
+      const nextIndex = nextMesh ? nextMesh.userData.posterIndex : -1
+      const nextGroup = nextIndex >= 0 ? posterGroups[nextIndex] : null
       if (activePoster === nextGroup) return
       if (activePoster) {
-        const oldIndex = POSTERS.findIndex(poster => poster.id === activePoster.userData.projectId)
+        const oldIndex = activePoster.userData.posterIndex
         gsap.to(activePoster.scale, { x: 1, y: 1, z: 1, duration: 0.28, ease: 'power2.out', overwrite: true })
         if (oldIndex >= 0) {
           gsap.to(frameMaterials[oldIndex], { emissiveIntensity: 0, duration: 0.3, ease: 'power2.out', overwrite: true })
@@ -562,7 +757,6 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       }
       activePoster = nextGroup
       if (activePoster) {
-        const nextIndex = POSTERS.findIndex(poster => poster.id === activePoster.userData.projectId)
         gsap.to(activePoster.scale, { x: 1.025, y: 1.025, z: 1.025, duration: 0.38, ease: 'power2.out', overwrite: true })
         if (nextIndex >= 0) {
           frameMaterials[nextIndex].emissive.setHex(PALETTE.ember)
@@ -583,7 +777,6 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       if (focusTween) focusTween.kill()
       gsap.killTweensOf(camera.position)
       gsap.killTweensOf(lookTarget)
-      // Same distance from the wall as before, now measured from the narrower hall.
       const insideX = (poster.side === 'left' ? -1 : 1) * (hallwayWidth / 2 - 2.95)
       focusTween = gsap.to(camera.position, {
         x: insideX,
@@ -612,61 +805,84 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     }
 
     actionsRef.current = { focusPoster, resetFocus }
-    onSceneReady?.({ focusProject: focusPoster, resetFocus })
+    onSceneReadyRef.current?.({ focusProject: focusPoster, resetFocus })
+
+    // Coalesce pointermove raycasting into the animation frame instead of running on raw high-Hz mouse events.
+    let pointerInside = false
+    let pointerDirty = false
+    let pointerClientX = 0
+    let pointerClientY = 0
+    const updateNdcFromClient = (clientX, clientY) => {
+      const bounds = getBounds()
+      if (!bounds.width || !bounds.height) return false
+      lastPointer.set(
+        ((clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((clientY - bounds.top) / bounds.height) * 2 + 1,
+      )
+      return true
+    }
 
     const onPointerMove = event => {
-      updatePointer(event)
-      raycaster.setFromCamera(lastPointer, camera)
-      const hit = raycaster.intersectObjects(posterMeshes, false)[0]
-      setHover(hit?.object ?? null)
+      pointerInside = true
+      pointerDirty = true
+      pointerClientX = event.clientX
+      pointerClientY = event.clientY
     }
-    const onPointerLeave = () => setHover(null)
+    const onPointerLeave = () => {
+      pointerInside = false
+      pointerDirty = false
+      setHover(null)
+    }
+
+    const rectTemp = new Vector3()
     const getPosterScreenRect = projectId => {
       const posterIndex = POSTERS.findIndex(item => item.id === projectId)
-      const posterMesh = posterMeshes.find(mesh => mesh.userData.projectId === projectId && mesh.geometry.type === 'PlaneGeometry' && mesh.geometry.parameters.width === posterWidth)
-      if (posterIndex < 0 || !posterMesh) return null
+      const posterMesh = posterIndex >= 0 ? imageMeshes[posterIndex] : null
+      if (!posterMesh) return null
       posterMesh.updateWorldMatrix(true, false)
       camera.updateMatrixWorld()
       const halfW = posterWidth / 2
       const halfH = posterHeight / 2
-      const corners = [
-        new THREE.Vector3(-halfW, -halfH, 0),
-        new THREE.Vector3(halfW, -halfH, 0),
-        new THREE.Vector3(halfW, halfH, 0),
-        new THREE.Vector3(-halfW, halfH, 0),
-      ]
-      const bounds = renderer.domElement.getBoundingClientRect()
-      const points = corners.map(point => {
-        point.applyMatrix4(posterMesh.matrixWorld).project(camera)
-        return {
-          x: bounds.left + (point.x + 1) * 0.5 * bounds.width,
-          y: bounds.top + (1 - point.y) * 0.5 * bounds.height,
-        }
-      })
-      const left = Math.min(...points.map(point => point.x))
-      const top = Math.min(...points.map(point => point.y))
-      const right = Math.max(...points.map(point => point.x))
-      const bottom = Math.max(...points.map(point => point.y))
+      const bounds = getBounds()
+      let left = Infinity
+      let top = Infinity
+      let right = -Infinity
+      let bottom = -Infinity
+      for (let i = 0; i < 4; i += 1) {
+        const cx = (i === 0 || i === 3) ? -halfW : halfW
+        const cy = i < 2 ? -halfH : halfH
+        rectTemp.set(cx, cy, 0).applyMatrix4(posterMesh.matrixWorld).project(camera)
+        const sx = bounds.left + (rectTemp.x + 1) * 0.5 * bounds.width
+        const sy = bounds.top + (1 - rectTemp.y) * 0.5 * bounds.height
+        if (sx < left) left = sx
+        if (sx > right) right = sx
+        if (sy < top) top = sy
+        if (sy > bottom) bottom = sy
+      }
       return { left, top, width: right - left, height: bottom - top }
     }
 
     const onClick = event => {
-      updatePointer(event)
+      if (!updateNdcFromClient(event.clientX, event.clientY)) return
       raycaster.setFromCamera(lastPointer, camera)
       const hit = raycaster.intersectObjects(posterMeshes, false)[0]
       if (hit?.object?.userData.projectId) {
         const projectId = hit.object.userData.projectId
-        if (onProjectSelect) onProjectSelect(projectId, getPosterScreenRect(projectId), POSTERS.find(item => item.id === projectId)?.image)
+        const poster = POSTERS[hit.object.userData.posterIndex]
+        if (onProjectSelectRef.current) onProjectSelectRef.current(projectId, getPosterScreenRect(projectId), poster?.image)
         else focusPoster(projectId)
       }
     }
     const onKeyDown = event => {
       if (event.key === 'Escape') resetFocus()
     }
-    renderer.domElement.addEventListener('pointermove', onPointerMove)
-    renderer.domElement.addEventListener('pointerleave', onPointerLeave)
+    const onScrollBounds = () => { boundsDirty = true }
+
+    renderer.domElement.addEventListener('pointermove', onPointerMove, { passive: true })
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave, { passive: true })
     renderer.domElement.addEventListener('click', onClick)
     window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScrollBounds, { passive: true })
 
     const resize = () => {
       const width = Math.max(1, mount.clientWidth)
@@ -674,45 +890,56 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       camera.aspect = width / height
       camera.updateProjectionMatrix()
       renderer.setSize(width, height, false)
+      boundsDirty = true
     }
     const resizeObserver = new ResizeObserver(resize)
     resizeObserver.observe(mount)
     resize()
 
     const scrollPath = { progress: 0 }
+    let lastScrollProgress = -1
+    let lastAriaProgress = -1
+    const progressFillEl = progressRef.current
+    const progressBarEl = progressFillEl?.parentElement
 
-    // Walk down the hall, leaning toward each poster's wall as you pass it so the
-    // artwork fills more of the screen. The lean eases in and out around each poster.
     const applyScrollCamera = () => {
       const z = -scrollPath.progress * 65
       let x = 0
       let look = 0
-      POSTERS.forEach(poster => {
-        const side = poster.side === 'left' ? -1 : 1
-        const t = Math.max(0, 1 - Math.abs(z - (poster.z + 5)) / POSTER_REACH)
-        const weight = t * t * (3 - 2 * t)
-        x += side * weight * POSTER_DRIFT
-        look += side * weight * POSTER_LOOK
-      })
+      for (let i = 0; i < POSTER_CAMERA_DATA.length; i += 1) {
+        const item = POSTER_CAMERA_DATA[i]
+        const dist = Math.abs(z - item.centerZ)
+        if (dist < POSTER_REACH) {
+          const t = 1 - dist / POSTER_REACH
+          const weight = t * t * (3 - 2 * t)
+          x += item.side * weight * POSTER_DRIFT
+          look += item.side * weight * POSTER_LOOK
+        }
+      }
       camera.position.set(x, 0, z)
       lookTarget.set(x + look, 0, z - 12)
     }
 
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const scrollTween = gsap.timeline({
       scrollTrigger: {
         trigger: section,
         start: 'top top',
         end: 'bottom bottom',
         scrub: prefersReducedMotion ? true : 0.85,
-        invalidateOnRefresh: true,
       },
       onUpdate: () => {
-        if (progressRef.current) {
-          const progress = Math.round(scrollPath.progress * 100)
-          progressRef.current.style.transform = `scaleX(${scrollPath.progress})`
-          progressRef.current.parentElement?.setAttribute('aria-valuenow', String(progress))
-          progressRef.current.parentElement?.setAttribute('aria-valuetext', `${progress}% through the exhibition`)
+        const currentProgress = scrollPath.progress
+        if (currentProgress === lastScrollProgress && !focusedPoster) return
+        lastScrollProgress = currentProgress
+
+        if (progressFillEl) {
+          progressFillEl.style.transform = `scaleX(${currentProgress})`
+          const pct = Math.round(currentProgress * 100)
+          if (pct !== lastAriaProgress && progressBarEl) {
+            lastAriaProgress = pct
+            progressBarEl.setAttribute('aria-valuenow', String(pct))
+            progressBarEl.setAttribute('aria-valuetext', `${pct}% through the exhibition`)
+          }
         }
         if (focusedPoster) {
           focusedPoster = null
@@ -724,22 +951,71 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
         applyScrollCamera()
       },
     })
-    // Hold the initial composition briefly so the sticky hallway can settle into view.
     scrollTween.to(scrollPath, { progress: 0, duration: 0.14, ease: 'none' })
       .to(scrollPath, { progress: 1, duration: 1, ease: 'none' })
 
     let animationFrame = 0
     let framePending = false
     let isInView = false
-    const render = () => {
+    let lastCamX = NaN
+    let lastCamY = NaN
+    let lastCamZ = NaN
+    let lastAimX = NaN
+    let lastAimY = NaN
+    let lastAimZ = NaN
+
+    // Paint Frame 0 synchronously at the active scroll position so the canvas never shows a blank background on mount.
+    applyScrollCamera()
+    enhancements.update(performance.now())
+    camera.lookAt(enhancements.aim)
+    lastCamX = camera.position.x
+    lastCamY = camera.position.y
+    lastCamZ = camera.position.z
+    lastAimX = enhancements.aim.x
+    lastAimY = enhancements.aim.y
+    lastAimZ = enhancements.aim.z
+    renderer.render(scene, camera)
+
+    const render = now => {
       framePending = false
       if (!isInView || document.hidden) return
-      enhancements.update()
-      camera.lookAt(enhancements.aim)
+
+      enhancements.update(now)
+
+      const aim = enhancements.aim
+      const camChanged =
+        camera.position.x !== lastCamX ||
+        camera.position.y !== lastCamY ||
+        camera.position.z !== lastCamZ
+      const aimChanged =
+        aim.x !== lastAimX ||
+        aim.y !== lastAimY ||
+        aim.z !== lastAimZ
+
+      if (camChanged || aimChanged) {
+        camera.lookAt(aim)
+        lastCamX = camera.position.x
+        lastCamY = camera.position.y
+        lastCamZ = camera.position.z
+        lastAimX = aim.x
+        lastAimY = aim.y
+        lastAimZ = aim.z
+      }
+
+      if (pointerInside && (pointerDirty || camChanged || aimChanged)) {
+        pointerDirty = false
+        if (updateNdcFromClient(pointerClientX, pointerClientY)) {
+          raycaster.setFromCamera(lastPointer, camera)
+          const hit = raycaster.intersectObjects(posterMeshes, false)[0]
+          setHover(hit?.object ?? null)
+        }
+      }
+
       renderer.render(scene, camera)
       framePending = true
       animationFrame = window.requestAnimationFrame(render)
     }
+
     const wakeRender = () => {
       if (isInView && !document.hidden && !framePending) {
         framePending = true
@@ -755,6 +1031,14 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       }
     }, { threshold: 0 })
     visibilityObserver.observe(section)
+
+    // Start the rAF loop immediately if already in view on reload instead of waiting for the async observer tick.
+    const initialRect = section.getBoundingClientRect()
+    if (initialRect.bottom > 0 && initialRect.top < window.innerHeight) {
+      isInView = true
+      wakeRender()
+    }
+
     const onVisibilityChange = () => {
       if (document.hidden) {
         window.cancelAnimationFrame(animationFrame)
@@ -766,57 +1050,52 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
     return () => {
       disposed = true
       if (focusTween) focusTween.kill()
-      posterGroups.forEach(group => gsap.killTweensOf(group.scale))
-      frameMaterials.forEach(material => gsap.killTweensOf(material))
-      spotLights.forEach(light => gsap.killTweensOf(light))
+      for (let i = 0; i < posterGroups.length; i += 1) gsap.killTweensOf(posterGroups[i].scale)
+      for (let i = 0; i < frameMaterials.length; i += 1) gsap.killTweensOf(frameMaterials[i])
+      for (let i = 0; i < spotLights.length; i += 1) gsap.killTweensOf(spotLights[i])
       scrollTween.scrollTrigger?.kill()
       scrollTween.kill()
       gsap.killTweensOf(camera.position)
       gsap.killTweensOf(lookTarget)
       if (actionsRef.current) actionsRef.current = null
-      onSceneReady?.(null)
+      onSceneReadyRef.current?.(null)
       window.cancelAnimationFrame(animationFrame)
       visibilityObserver.disconnect()
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScrollBounds)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave)
       renderer.domElement.removeEventListener('click', onClick)
       resizeObserver.disconnect()
       enhancements.dispose()
 
-      posterMaterials.forEach(material => {
-        material.map?.dispose()
-        material.dispose()
-      })
-      posterGroups.forEach(group => {
-        group.traverse(object => {
-          if (object.isMesh) {
-            object.geometry.dispose()
-            if (Array.isArray(object.material)) object.material.forEach(material => material.dispose())
-            else if (!posterMaterials.includes(object.material)) object.material.dispose()
-          }
-        })
-      })
-      hallway.traverse(object => {
-        if (object.isMesh) {
-          object.geometry.dispose()
-          object.material.dispose()
-        }
-      })
-      frameMaterials.forEach(material => material.dispose())
-      spotLights.forEach(light => light.shadow.map?.dispose())
-      scene.traverse(object => {
-        if (object.isLight) object.shadow?.map?.dispose()
-      })
-      posterGeometry.dispose()
-      frameSideGeometry.dispose()
-      frameEdgeGeometry.dispose()
-      wallGeometry.dispose()
+      ambient.dispose?.()
+      keyLight.dispose?.()
+      portalGlow.dispose?.()
+      for (let i = 0; i < spotLights.length; i += 1) {
+        spotLights[i].shadow?.map?.dispose()
+        spotLights[i].dispose?.()
+      }
+      for (let i = 0; i < trackedTextures.length; i += 1) trackedTextures[i].dispose()
+      for (let i = 0; i < trackedMaterials.length; i += 1) trackedMaterials[i].dispose()
+      for (let i = 0; i < trackedGeometries.length; i += 1) trackedGeometries[i].dispose()
+      scene.clear()
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [onProjectSelect, onSceneReady])
+  }, [])
+
+  const handleProjectButtonClick = useCallback(event => {
+    const projectId = event.currentTarget.dataset.projectId
+    if (!projectId) return
+    if (onProjectSelectRef.current) onProjectSelectRef.current(projectId)
+    else actionsRef.current?.focusPoster(projectId)
+  }, [])
+
+  const handleResetClick = useCallback(() => {
+    actionsRef.current?.resetFocus()
+  }, [])
 
   return (
     <section className="hallway-preview" ref={sectionRef} aria-label="Interactive three-dimensional portfolio gallery">
@@ -839,18 +1118,16 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
                 className="hallway-project-button"
                 type="button"
                 key={poster.id}
+                data-project-id={poster.id}
                 aria-label={`Open ${poster.title} project details`}
-                onClick={() => {
-                  if (onProjectSelect) onProjectSelect(poster.id)
-                  else actionsRef.current?.focusPoster(poster.id)
-                }}
+                onClick={handleProjectButtonClick}
               >
                 <span>0{index + 1}</span> {poster.title}
               </button>
             ))}
           </div>
           {focusedId && (
-            <button className="hallway-reset-button" type="button" onClick={() => actionsRef.current?.resetFocus()}>
+            <button className="hallway-reset-button" type="button" onClick={handleResetClick}>
               Return to hallway <span aria-hidden="true">↗</span>
             </button>
           )}
@@ -862,4 +1139,6 @@ export default function HallwayScene({ onProjectSelect, onSceneReady }) {
       </div>
     </section>
   )
-}
+})
+
+export default HallwayScene
