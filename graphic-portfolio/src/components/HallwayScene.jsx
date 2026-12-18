@@ -39,9 +39,9 @@ import { createFrameGovernor } from './hallwayGovernor.js'
 gsap.registerPlugin(ScrollTrigger)
 
 const POSTERS = [
-  { id: 'nightpulse', title: 'NightPulse', image: '/assets/1.png', side: 'left', z: -15 },
-  { id: 'ember-ash', title: 'Ember & Ash', image: '/assets/2.png', side: 'right', z: -35 },
-  { id: 'ferro-coffee', title: 'Ferro Coffee', image: '/assets/3.png', side: 'left', z: -55 },
+  { id: 'nightpulse', title: 'NightPulse', image: '/assets/1.webp', side: 'left', z: -15 },
+  { id: 'ember-ash', title: 'Ember & Ash', image: '/assets/2.webp', side: 'right', z: -35 },
+  { id: 'ferro-coffee', title: 'Ferro Coffee', image: '/assets/3.webp', side: 'left', z: -55 },
 ]
 
 // Precompute numeric constants for the hot scroll-camera loop (avoids object lookups/closures per tick).
@@ -669,7 +669,7 @@ const HallwayScene = memo(function HallwayScene({ profile, onProjectSelect, onSc
     const plaqueMesh = new Mesh(trackGeo(mergeStaticGeometries(plaqueMergeItems)), plaqueMaterial)
     hallway.add(plaqueMesh)
 
-    // 1x1 white placeholder pre-compiles the USE_MAP shader upfront so async PNG loads cause zero shader-compile stutter.
+    // 1x1 white placeholder pre-compiles the USE_MAP shader upfront so async texture loads cause zero shader-compile stutter.
     const placeholderTexture = trackTex(new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, RGBAFormat))
     placeholderTexture.colorSpace = SRGBColorSpace
     placeholderTexture.needsUpdate = true
@@ -749,8 +749,8 @@ const HallwayScene = memo(function HallwayScene({ profile, onProjectSelect, onSc
       scene.add(group)
       posterGroups.push(group)
 
-      // Low tier loads the lighter WebP from /assets/m/ and falls back to the original PNG if it is missing.
-      const mobileSrc = poster.image.replace('/assets/', '/assets/m/').replace('.png', '.webp')
+      // Low tier loads the lighter WebP from /assets/m/ and falls back to the main WebP if it is missing.
+      const mobileSrc = poster.image.replace('/assets/', '/assets/m/').replace(/\.(png|webp)$/i, '.webp')
       const loadPoster = (src, canFallback) => textureLoader.load(src, texture => {
         if (disposed) {
           texture.dispose()
